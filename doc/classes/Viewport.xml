@@ -582,7 +582,10 @@
 		<constant name="SCALING_3D_MODE_FSR4" value="6" enum="Scaling3DMode">
 			Use AMD FSR 4 upscaling for the viewport's 3D buffer. Needs a supported AMD graphics card, Windows, the Vulkan driver, the Forward+ renderer and AMD's DLLs beside the executable; falls back to FSR 2 otherwise. See [method RenderingServer.is_fsr4_available].
 		</constant>
-		<constant name="SCALING_3D_MODE_MAX" value="7" enum="Scaling3DMode">
+		<constant name="SCALING_3D_MODE_XESS" value="7" enum="Scaling3DMode">
+			Use Intel XeSS upscaling for the viewport's 3D buffer. Needs Windows, the Vulkan driver, the Forward+ renderer and Intel's [code]libxess.dll[/code] beside the executable; falls back to FSR 2 otherwise. See [method RenderingServer.is_xess_available].
+		</constant>
+		<constant name="SCALING_3D_MODE_MAX" value="8" enum="Scaling3DMode">
 			Represents the size of the [enum Scaling3DMode] enum.
 		</constant>
 		<constant name="MSAA_DISABLED" value="0" enum="MSAA">

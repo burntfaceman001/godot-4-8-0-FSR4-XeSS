@@ -965,7 +965,20 @@ public:
 		String features;
 	};
 	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const { return false; }
+
+	// Intel's XeSS library, opened before the device was made. `library` is null when it can't run, `status` says why.
+	struct XeSSInterop {
+		void *library = nullptr;
+		uint64_t instance = 0;
+		uint64_t physical_device = 0;
+		uint64_t device = 0;
+		String features;
+		String status;
+	};
+	virtual XeSSInterop get_xess_interop() const { return { .status = "needs the Vulkan driver" }; }
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const { return 0; }
+	// Keeps other threads from submitting work while an outside library uses the queues itself.
+	virtual void queues_lock(bool p_lock) {}
 	virtual void device_wait_idle() {}
 	virtual String get_api_version() const = 0;
 	virtual String get_pipeline_cache_uuid() const = 0;

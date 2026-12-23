@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
@@ -564,9 +565,69 @@ String RenderingDeviceDriverVulkan::SubgroupCapabilities::supported_operations_d
 /**** GENERIC ****/
 /*****************/
 
+// Three functions of libxess.dll (thirdparty/xess, xess_vk.h).
+typedef int32_t (*XeSSGetInstanceExtensions)(uint32_t *, const char *const **, uint32_t *);
+typedef int32_t (*XeSSGetDeviceExtensions)(VkInstance, VkPhysicalDevice, uint32_t *, const char *const **);
+typedef int32_t (*XeSSGetDeviceFeatures)(VkInstance, VkPhysicalDevice, void **);
+
 void RenderingDeviceDriverVulkan::_register_requested_device_extension(const CharString &p_extension_name, bool p_required) {
 	ERR_FAIL_COND(requested_device_extensions.has(p_extension_name));
 	requested_device_extensions[p_extension_name] = p_required;
+}
+
+// Intel's XeSS library sits beside the executable and says itself which extensions and features it needs, so it has to
+// be opened before the device is created. Nothing changes when the file is missing.
+void RenderingDeviceDriverVulkan::_load_xess() {
+	xess_interop = XeSSInterop();
+#ifdef WINDOWS_ENABLED
+	const String path = OS::get_singleton()->get_executable_path().get_base_dir().path_join("libxess.dll");
+	if (!FileAccess::exists(path)) {
+		xess_interop.status = path + " not found";
+		return;
+	}
+	void *library = nullptr;
+	if (OS::get_singleton()->open_dynamic_library(path, library) != OK || library == nullptr) {
+		xess_interop.status = "libxess.dll could not be opened, is the Microsoft Visual C++ Redistributable installed?";
+		return;
+	}
+	void *instance_symbol = nullptr;
+	void *device_symbol = nullptr;
+	if (OS::get_singleton()->get_dynamic_library_symbol_handle(library, "xessVKGetRequiredInstanceExtensions", instance_symbol) != OK ||
+			OS::get_singleton()->get_dynamic_library_symbol_handle(library, "xessVKGetRequiredDeviceExtensions", device_symbol) != OK) {
+		xess_interop.status = "libxess.dll is too old for Vulkan";
+		return;
+	}
+
+	uint32_t count = 0;
+	const char *const *names = nullptr;
+	uint32_t api_version = 0;
+	int32_t result = ((XeSSGetInstanceExtensions)instance_symbol)(&count, &names, &api_version);
+	if (result != 0) {
+		xess_interop.status = vformat("the Vulkan driver is not supported, code %d", result);
+		return;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		if (!context_driver->is_instance_extension_enabled(names[i])) {
+			xess_interop.status = vformat("instance extension %s is not on", names[i]);
+			return;
+		}
+	}
+
+	result = ((XeSSGetDeviceExtensions)device_symbol)(context_driver->instance_get(), physical_device, &count, &names);
+	if (result != 0) {
+		xess_interop.status = vformat("the graphics card or driver is not supported, code %d", result);
+		return;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		if (!requested_device_extensions.has(names[i])) {
+			_register_requested_device_extension(names[i], false);
+		}
+		xess_interop.features += (i > 0 ? ", " : "") + String(names[i]);
+	}
+	xess_interop.library = library;
+#else
+	xess_interop.status = "Windows only";
+#endif
 }
 
 Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
@@ -646,6 +707,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, false);
 	}
+
+	_load_xess();
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -1596,6 +1659,116 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		amd_interop_features = vformat("cooperative matrix %d, compute derivatives %d, integer dot product %d, subgroup size %d, 8-bit storage %d, maintenance4 %d, float8 %d, synchronization2 %d",
 				amd_cooperative_matrix.cooperativeMatrix, amd_compute_derivatives.computeDerivativeGroupLinear, amd_integer_dot.shaderIntegerDotProduct, amd_subgroup_size.subgroupSizeControl,
 				amd_storage_8bit.storageBuffer8BitAccess, amd_maintenance4.maintenance4, amd_float8.shaderFloat8, amd_synchronization2.synchronization2);
+	}
+
+	// Features for Intel's XeSS library. It is asked what it needs in a chain of its own, because in ours it adds the
+	// combined Vulkan 1.2 and 1.3 structures, which may not stand beside the single ones that the engine uses.
+	VkPhysicalDeviceScalarBlockLayoutFeatures xess_scalar_layout = {};
+	VkPhysicalDeviceShaderIntegerDotProductFeatures xess_integer_dot = {};
+	VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT xess_mutable_descriptor = {};
+	if (xess_interop.library != nullptr) {
+		void *symbol = nullptr;
+		void *wanted = nullptr;
+		int32_t result = -1;
+		if (OS::get_singleton()->get_dynamic_library_symbol_handle(xess_interop.library, "xessVKGetRequiredDeviceFeatures", symbol) == OK) {
+			result = ((XeSSGetDeviceFeatures)symbol)(context_driver->instance_get(), physical_device, &wanted);
+		}
+
+		VkPhysicalDeviceFeatures wanted_core = {};
+		bool wants_int8 = false;
+		bool wants_float16 = false;
+		String unknown;
+		// True when any feature is left in a structure, after the known ones were taken out of a copy of it.
+		auto has_more = [](const void *p_struct, size_t p_size) {
+			const VkBool32 *flags = (const VkBool32 *)((const uint8_t *)p_struct + sizeof(VkBaseOutStructure));
+			for (size_t i = 0; i < (p_size - sizeof(VkBaseOutStructure)) / sizeof(VkBool32); i++) {
+				if (flags[i] == VK_TRUE) {
+					return true;
+				}
+			}
+			return false;
+		};
+		for (const VkBaseInStructure *item = (const VkBaseInStructure *)wanted; result == 0 && item != nullptr; item = item->pNext) {
+			switch (item->sType) {
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2: {
+					wanted_core = ((const VkPhysicalDeviceFeatures2 *)item)->features;
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT: {
+					xess_mutable_descriptor.mutableDescriptorType |= ((const VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT *)item)->mutableDescriptorType;
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES: {
+					wants_float16 |= ((const VkPhysicalDeviceShaderFloat16Int8Features *)item)->shaderFloat16 == VK_TRUE;
+					wants_int8 |= ((const VkPhysicalDeviceShaderFloat16Int8Features *)item)->shaderInt8 == VK_TRUE;
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES: {
+					xess_scalar_layout.scalarBlockLayout |= ((const VkPhysicalDeviceScalarBlockLayoutFeatures *)item)->scalarBlockLayout;
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES: {
+					xess_integer_dot.shaderIntegerDotProduct |= ((const VkPhysicalDeviceShaderIntegerDotProductFeatures *)item)->shaderIntegerDotProduct;
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES: {
+					VkPhysicalDeviceVulkan12Features rest = *(const VkPhysicalDeviceVulkan12Features *)item;
+					wants_float16 |= rest.shaderFloat16 == VK_TRUE;
+					wants_int8 |= rest.shaderInt8 == VK_TRUE;
+					xess_scalar_layout.scalarBlockLayout |= rest.scalarBlockLayout;
+					rest.shaderFloat16 = VK_FALSE;
+					rest.shaderInt8 = VK_FALSE;
+					rest.scalarBlockLayout = VK_FALSE;
+					if (has_more(&rest, sizeof(rest))) {
+						unknown = "another Vulkan 1.2 feature";
+					}
+				} break;
+				case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES: {
+					VkPhysicalDeviceVulkan13Features rest = *(const VkPhysicalDeviceVulkan13Features *)item;
+					xess_integer_dot.shaderIntegerDotProduct |= rest.shaderIntegerDotProduct;
+					rest.shaderIntegerDotProduct = VK_FALSE;
+					if (has_more(&rest, sizeof(rest))) {
+						unknown = "another Vulkan 1.3 feature";
+					}
+				} break;
+				default: {
+					unknown = vformat("Vulkan structure %d", int(item->sType));
+				} break;
+			}
+		}
+
+		if (result != 0) {
+			xess_interop.status = vformat("the graphics card lacks a feature it needs, code %d", result);
+		} else if (!unknown.is_empty()) {
+			xess_interop.status = vformat("it asks for %s, which this build doesn't know", unknown);
+		} else if ((wants_int8 && !shader_features.shaderInt8) || (wants_float16 && !shader_features.shaderFloat16)) {
+			xess_interop.status = "the graphics card has no 8-bit or 16-bit shader numbers";
+		}
+		if (!xess_interop.status.is_empty()) {
+			xess_interop.library = nullptr;
+		} else {
+			// Intel only asks for what the card has, so everything can be switched on.
+			VkBool32 *core = (VkBool32 *)&requested_device_features;
+			for (size_t i = 0; i < sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32); i++) {
+				core[i] |= ((const VkBool32 *)&wanted_core)[i];
+			}
+			if (xess_mutable_descriptor.mutableDescriptorType) {
+				xess_mutable_descriptor.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT;
+				xess_mutable_descriptor.pNext = create_info_next;
+				create_info_next = &xess_mutable_descriptor;
+			}
+			// The AMD part above may have put these two in the chain already.
+			if (amd_scalar_layout.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES) {
+				amd_scalar_layout.scalarBlockLayout |= xess_scalar_layout.scalarBlockLayout;
+			} else if (xess_scalar_layout.scalarBlockLayout) {
+				xess_scalar_layout.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES;
+				xess_scalar_layout.pNext = create_info_next;
+				create_info_next = &xess_scalar_layout;
+			}
+			if (amd_integer_dot.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES) {
+				amd_integer_dot.shaderIntegerDotProduct |= xess_integer_dot.shaderIntegerDotProduct;
+			} else if (xess_integer_dot.shaderIntegerDotProduct) {
+				xess_integer_dot.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES;
+				xess_integer_dot.pNext = create_info_next;
+				create_info_next = &xess_integer_dot;
+			}
+			xess_interop.features += vformat("; 8-bit shader numbers %d, integer dot product %d", int(wants_int8), int(xess_integer_dot.shaderIntegerDotProduct));
+		}
 	}
 
 	VkDeviceCreateInfo create_info = {};
@@ -7488,8 +7661,28 @@ bool RenderingDeviceDriverVulkan::get_vulkan_interop(VulkanInterop &r_interop) c
 	return interop_get_device_proc_addr != nullptr;
 }
 
+RenderingDeviceDriver::XeSSInterop RenderingDeviceDriverVulkan::get_xess_interop() const {
+	XeSSInterop interop = xess_interop;
+	interop.instance = (uint64_t)context_driver->instance_get();
+	interop.physical_device = (uint64_t)physical_device;
+	interop.device = (uint64_t)vk_device;
+	return interop;
+}
+
 uint64_t RenderingDeviceDriverVulkan::command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const {
 	return (uint64_t)((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer;
+}
+
+void RenderingDeviceDriverVulkan::queues_lock(bool p_lock) {
+	for (TightLocalVector<Queue> &family : queue_families) {
+		for (Queue &queue : family) {
+			if (p_lock) {
+				queue.submit_mutex.lock();
+			} else {
+				queue.submit_mutex.unlock();
+			}
+		}
+	}
 }
 
 void RenderingDeviceDriverVulkan::device_wait_idle() {

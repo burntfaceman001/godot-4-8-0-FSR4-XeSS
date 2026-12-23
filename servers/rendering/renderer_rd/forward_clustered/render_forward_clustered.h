@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
+#include "servers/rendering/renderer_rd/effects/xess.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -98,6 +99,7 @@ public:
 		RenderSceneBuffersRD *render_buffers = nullptr;
 		RendererRD::FSR2Context *fsr2_context = nullptr;
 		RendererRD::FSR4Context *fsr4_context = nullptr;
+		RendererRD::XeSSContext *xess_context = nullptr;
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
 #endif
@@ -150,6 +152,9 @@ public:
 
 		bool ensure_fsr4(RendererRD::FSR4Effect *p_effect);
 		RendererRD::FSR4Context *get_fsr4_context() const { return fsr4_context; }
+
+		bool ensure_xess(RendererRD::XeSSEffect *p_effect);
+		RendererRD::XeSSContext *get_xess_context() const { return xess_context; }
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
@@ -769,6 +774,7 @@ private:
 	RendererRD::TAA *taa = nullptr;
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	RendererRD::FSR4Effect *fsr4_effect = nullptr;
+	RendererRD::XeSSEffect *xess_effect = nullptr;
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 

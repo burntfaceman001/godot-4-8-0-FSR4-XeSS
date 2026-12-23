@@ -103,6 +103,13 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr4(Rende
 	return fsr4_context != nullptr;
 }
 
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_xess(RendererRD::XeSSEffect *p_effect) {
+	if (xess_context == nullptr) {
+		xess_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
+	}
+	return xess_context != nullptr;
+}
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
 	if (mfx_temporal_context == nullptr) {
@@ -132,6 +139,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
 		render_buffers->clear_context(RB_SCOPE_FSR4);
+		render_buffers->clear_context(RB_SCOPE_XESS);
 	}
 
 	if (cluster_builder) {
@@ -147,6 +155,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	if (fsr4_context) {
 		memdelete(fsr4_context);
 		fsr4_context = nullptr;
+	}
+
+	if (xess_context) {
+		memdelete(xess_context);
+		xess_context = nullptr;
 	}
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -1870,6 +1883,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RENDER_TIMESTAMP("Setup 3D Scene");
 
 	fsr4_effect->collect_retired();
+	xess_effect->collect_retired();
 
 	bool using_debug_mvs = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS;
 	bool using_taa = rb->get_use_taa();
@@ -1878,6 +1892,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_NONE,
 		SCALE_FSR2,
 		SCALE_FSR4,
+		SCALE_XESS,
 		SCALE_MFX,
 	} scale_type = SCALE_NONE;
 
@@ -1887,6 +1902,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_FSR4:
 			scale_type = SCALE_FSR4;
+			break;
+		case RSE::VIEWPORT_SCALING_3D_MODE_XESS:
+			scale_type = SCALE_XESS;
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -2338,7 +2356,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4 || scale_type == SCALE_XESS) {
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -2585,6 +2603,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (scale_type == SCALE_FSR4 && !rb_data->ensure_fsr4(fsr4_effect)) {
 			scale_type = SCALE_FSR2;
 		}
+		if (scale_type == SCALE_XESS && !rb_data->ensure_xess(xess_effect)) {
+			scale_type = SCALE_FSR2;
+		}
 
 		if (scale_type == SCALE_FSR4) {
 			RD::get_singleton()->draw_command_begin_label("FSR4");
@@ -2600,6 +2621,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
 			params.delta_time = float(time_step);
 			fsr4_effect->upscale(params);
+			RSG::utilities->capture_timestamp("upscale_end");
+
+			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_XESS) {
+			RD::get_singleton()->draw_command_begin_label("XeSS");
+			RENDER_TIMESTAMP("XeSS");
+			RSG::utilities->capture_timestamp("upscale_begin");
+
+			const Vector2 jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+			xess_effect->upscale(rb_data->get_xess_context(), rb, jitter);
 			RSG::utilities->capture_timestamp("upscale_end");
 
 			RD::get_singleton()->draw_command_end_label();
@@ -5431,6 +5462,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	fsr4_effect = memnew(RendererRD::FSR4Effect);
+	xess_effect = memnew(RendererRD::XeSSEffect);
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	ss_effects = memnew(RendererRD::SSEffects);
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -5457,6 +5489,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (fsr4_effect) {
 		memdelete(fsr4_effect);
 		fsr4_effect = nullptr;
+	}
+
+	if (xess_effect) {
+		memdelete(xess_effect);
+		xess_effect = nullptr;
 	}
 
 	if (motion_vectors_store) {

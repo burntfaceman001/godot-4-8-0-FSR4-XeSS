@@ -58,6 +58,20 @@ String RenderingServer::get_fsr4_version() const {
 	return String::utf8(fsr4_version);
 }
 
+void RenderingServer::set_xess_info(bool p_available, const String &p_version) {
+	MutexLock lock(fsr4_mutex);
+	const CharString version = p_version.utf8();
+	const int length = MIN(version.length(), int(sizeof(xess_version)) - 1);
+	memcpy(xess_version, version.get_data(), length);
+	xess_version[length] = 0;
+	xess_available.set_to(p_available);
+}
+
+String RenderingServer::get_xess_version() const {
+	MutexLock lock(fsr4_mutex);
+	return String::utf8(xess_version);
+}
+
 RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
@@ -2949,6 +2963,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_FSR4);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_XESS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
@@ -3562,6 +3577,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_os_feature", "feature"), &RenderingServer::has_os_feature);
 	ClassDB::bind_method(D_METHOD("is_fsr4_available"), &RenderingServer::is_fsr4_available);
 	ClassDB::bind_method(D_METHOD("get_fsr4_version"), &RenderingServer::get_fsr4_version);
+	ClassDB::bind_method(D_METHOD("is_xess_available"), &RenderingServer::is_xess_available);
+	ClassDB::bind_method(D_METHOD("get_xess_version"), &RenderingServer::get_xess_version);
 	ClassDB::bind_method(D_METHOD("get_upscaler_gpu_time"), &RenderingServer::get_upscaler_gpu_time);
 	ClassDB::bind_method(D_METHOD("fsr4_reset_history"), &RenderingServer::fsr4_reset_history);
 	ClassDB::bind_method(D_METHOD("set_debug_generate_wireframes", "generate"), &RenderingServer::set_debug_generate_wireframes);
@@ -3795,7 +3812,7 @@ void RenderingServer::init() {
 		String mode_hints;
 		String mode_hints_metal;
 		{
-			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "FSR 4 (AMD Vulkan):6" };
+			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "FSR 4 (AMD Vulkan):6", "XeSS (Vulkan):7" };
 			mode_hints = String(",").join(mode_hints_arr);
 
 			mode_hints_arr.push_back("MetalFX (Spatial - Fast):3");

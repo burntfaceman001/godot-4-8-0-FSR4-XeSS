@@ -149,6 +149,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	VkPhysicalDeviceFeatures requested_device_features = {};
 	bool amd_interop_enabled = false;
 	String amd_interop_features;
+	XeSSInterop xess_interop;
 	HashMap<CharString, bool> requested_device_extensions;
 	HashSet<CharString> enabled_device_extension_names;
 	TightLocalVector<TightLocalVector<Queue>> queue_families;
@@ -199,6 +200,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	BinaryMutex *powervr_rogue_shader_crash_workaround_mutex = nullptr;
 
 	void _register_requested_device_extension(const CharString &p_extension_name, bool p_required);
+	void _load_xess();
 	Error _initialize_device_extensions();
 	void _check_driver_workarounds(const VkPhysicalDeviceProperties &p_device_properties, const VkPhysicalDeviceDriverPropertiesKHR *p_driver_properties);
 	void _get_device_properties();
@@ -805,7 +807,9 @@ public:
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() override final;
 	virtual String get_api_name() const override final;
 	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const override final;
+	virtual XeSSInterop get_xess_interop() const override final;
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const override final;
+	virtual void queues_lock(bool p_lock) override final;
 	virtual void device_wait_idle() override final;
 	virtual String get_api_version() const override final;
 	virtual String get_pipeline_cache_uuid() const override final;
