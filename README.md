@@ -1,76 +1,124 @@
-# Godot Engine
+# Godot 4.8.0 with FSR 4 and XeSS
 
-<p align="center">
-  <a href="https://godotengine.org">
-    <img src="misc/logo/logo_outlined.svg" width="400" alt="Godot Engine logo">
-  </a>
-</p>
+The official [Godot 4.8-stable](https://github.com/godotengine/godot/tree/4.8-stable) source with two extra 3D upscalers:
 
-## 2D and 3D cross-platform game engine
+- **AMD FSR 4**, through AMD's own Vulkan DLLs, on the AMD cards that AMD supports.
+- **Intel XeSS**, through Intel's own DLL, meant for Intel, NVIDIA and AMD cards.
 
-**[Godot Engine](https://godotengine.org) is a feature-packed, cross-platform
-game engine to create 2D and 3D games from a unified interface.** It provides a
-comprehensive set of [common tools](https://godotengine.org/features), so that
-users can focus on making games without having to reinvent the wheel. Games can
-be exported with one click to a number of platforms, including the major desktop
-platforms (Linux, macOS, Windows), mobile platforms (Android, iOS), as well as
-Web-based platforms and [consoles](https://godotengine.org/consoles).
+It also fixes the position of SDFGI light under an orthographic camera.
 
-## Free, open source and community-driven
+This is an unofficial build. It is not made or endorsed by the Godot project, AMD or Intel. Godot's own readme is in
+[README-GODOT.md](README-GODOT.md).
 
-Godot is completely free and open source under the very permissive [MIT license](https://godotengine.org/license).
-No strings attached, no royalties, nothing. The users' games are theirs, down
-to the last line of engine code. Godot's development is fully independent and
-community-driven, empowering users to help shape their engine to match their
-expectations. It is supported by the [Godot Foundation](https://godot.foundation/)
-not-for-profit.
+## What was tested, and what wasn't
 
-Before being open sourced in [February 2014](https://github.com/godotengine/godot/commit/0b806ee0fc9097fa7bda7ac0109191c9c5e0a1ac),
-Godot had been developed by [Juan Linietsky](https://github.com/reduz) and
-[Ariel Manzur](https://github.com/punto-) for several years as an in-house
-engine, used to publish several work-for-hire titles.
+| | |
+|---|---|
+| FSR 4 | Runs on one PC with a Radeon RX 7900 XTX on Windows (FSR 4.1.2). No other card has run it. |
+| XeSS | Runs on the same RX 7900 XTX. **No Intel or NVIDIA card has run it yet.** |
+| SDFGI fix | Used on the same PC. |
+| Builds | Only the Windows x86_64 editor, cross-compiled on Linux with MinGW. Export templates, MSVC and builds for other systems are untested. |
 
-![Screenshot of a 3D scene in the Godot Engine editor](https://raw.githubusercontent.com/godotengine/godot-design/master/screenshots/editor_tps_demo_1920x1080.jpg)
+On that PC, one GPU-limited scene at 3440x1440 ran at 75 FPS native and 107 FPS with FSR 4 at 65% render scale. FSR 4
+itself took about 3.1 ms of GPU time. XeSS hasn't been measured.
 
-## Getting the engine
+Reports from other cards are welcome. Please include the log lines that start with `FSR 4:` or `XeSS:`.
 
-### Binary downloads
+## What you need
 
-Official binaries for the Godot editor and the export templates can be found
-[on the Godot website](https://godotengine.org/download).
+- Windows, the Vulkan driver and the Forward+ renderer. Direct3D 12, Mobile, Compatibility and VR views are not supported.
+- For FSR 4: a Radeon RX 7000 or newer with driver 26.10.1 or newer.
+- The vendor DLLs below, in the **same folder as the Godot program** (or the exported game). They are not in this
+  repository.
+- The [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
 
-### Compiling from source
+| For | Files | Where to get them |
+|---|---|---|
+| FSR 4 | `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` | [FidelityFX SDK v2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin), folder `Kits/FidelityFX/signedbin` |
+| XeSS | `libxess.dll` | [intel/xess at de0fb9c1c510](https://github.com/intel/xess/tree/de0fb9c1c510/bin), folder `bin` |
 
-[See the official docs](https://docs.godotengine.org/en/latest/engine_details/development/compiling)
-for compilation instructions for every supported platform.
+Each upscaler works without the other's files. If the files, the card or the driver don't fit, the engine still starts and
+uses FSR 2 instead. The log says why.
 
-## Community and contributing
+## Using it
 
-Godot is not only an engine but an ever-growing community of users and engine
-developers. The main community channels are listed [on the homepage](https://godotengine.org/community).
+In the project settings, set **Rendering > Scaling 3D > Mode** to "FSR 4 (AMD Vulkan)" or "XeSS (Vulkan)" and **Scale**
+below 1.0. A scale of 1.0 uses the upscaler as anti-aliasing only. MSAA and TAA are switched off while either one runs.
 
-The best way to get in touch with the core engine developers is to join the
-[Godot Contributors Chat](https://chat.godotengine.org).
+From a script:
 
-To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
-This document also includes guidelines for reporting bugs.
+```gdscript
+if RenderingServer.is_fsr4_available():
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR4
+elif RenderingServer.is_xess_available():
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_XESS
+get_viewport().scaling_3d_scale = 0.67
+```
 
-## Documentation and demos
+New in `RenderingServer`:
 
-The official documentation is hosted on [Read the Docs](https://docs.godotengine.org).
-It is maintained by the Godot community in its own [GitHub repository](https://github.com/godotengine/godot-docs).
+| Method | Meaning |
+|---|---|
+| `is_fsr4_available()`, `is_xess_available()` | Whether the upscaler can run here |
+| `get_fsr4_version()`, `get_xess_version()` | The version in use |
+| `get_upscaler_gpu_time()` | GPU milliseconds taken by FSR 2, FSR 4 or XeSS |
+| `fsr4_reset_history()` | Call it after a camera cut or teleport. Works for both FSR 4 and XeSS |
 
-The [class reference](https://docs.godotengine.org/en/latest/classes/)
-is also accessible from the Godot editor.
+A project that names `SCALING_3D_MODE_FSR4` or `SCALING_3D_MODE_XESS` in a script won't compile on the official Godot.
 
-We also maintain official demos in their own [GitHub repository](https://github.com/godotengine/godot-demo-projects)
-as well as the [Asset Store](https://store.godotengine.org/).
+### FSR 4 settings
 
-There are also a number of other
-[learning resources](https://docs.godotengine.org/en/latest/community/tutorials.html)
-provided by the community, such as text and video tutorials, demos, etc.
-Consult the [community channels](https://godotengine.org/community)
-for more information.
+Under `rendering/scaling_3d/`:
 
-[![Code Triagers Badge](https://www.codetriage.com/godotengine/godot/badges/users.svg)](https://www.codetriage.com/godotengine/godot)
-[![Translate on Weblate](https://hosted.weblate.org/widgets/godot-engine/-/godot/svg-badge.svg)](https://hosted.weblate.org/engage/godot-engine/?utm_source=widget)
+| Setting | Default | Meaning |
+|---|---|---|
+| `fsr4_sharpening` | 0 | 0 to 1, 0 is off |
+| `fsr4_ortho_depth` | on | See below |
+| `fsr4_ortho_depth_m` | 15 | Pretend distance to the lens, in metres |
+| `fsr4_ortho_focus_m` | 70 | Distance from your camera to what it looks at. **Set this to match your own camera.** |
+| `fsr4_version` | empty | Part of a version name, to pick another version from AMD's DLL |
+| `fsr4_debug` | off | AMD's own checks and debug view |
+
+FSR expects a perspective camera. The evenly spaced depth of an orthographic camera can make it miss ground that was
+just uncovered, which shows as ghosting. With `fsr4_ortho_depth` on, FSR 4 gets a copy of the depth that is bent as if
+seen through a lens. The picture itself doesn't change, and perspective cameras aren't affected.
+
+## Building
+
+On Linux, for Windows. The first build takes roughly an hour on 4 cores.
+
+```
+sudo apt-get install g++-mingw-w64-x86-64-posix
+pip install scons zstandard
+scons platform=windows arch=x86_64 target=editor production=yes lto=none use_mingw=yes \
+	d3d12=no angle=no accesskit=no debug_symbols=no
+```
+
+The programs land in `bin/`. These options leave out Direct3D 12, ANGLE, screen reader support and link-time
+optimisation. For other ways to build, see
+[Godot's guide](https://docs.godotengine.org/en/stable/engine_details/development/compiling/index.html).
+
+## What was changed
+
+Each change is its own commit on top of the untouched Godot source, so `git log` and `git show` give the exact
+differences:
+
+1. Import of Godot 4.8-stable (`6b1d9928daae3867beddb1110a99468b4b09cf34`), without its `.github` folder.
+2. Vulkan features and hooks that AMD's library needs, switched on for AMD cards only.
+3. The FSR 4 scaling mode (`servers/rendering/renderer_rd/effects/fsr4.cpp`).
+4. The XeSS scaling mode (`servers/rendering/renderer_rd/effects/xess.cpp`).
+5. The SDFGI fix (`servers/rendering/renderer_rd/shaders/environment/gi.glsl`). The upscalers don't need it.
+
+For developers without a supported Radeon: with the environment variable `RPG_FSR_ANY_CARD` set and `fsr4_version` at
+`3.1`, other cards can run the older FSR 3.1 from the same AMD DLL. That tests the integration, not FSR 4 itself.
+
+## Licences
+
+Godot and the changes here are under the [MIT licence](LICENSE.txt). Third-party parts are listed in
+[COPYRIGHT.txt](COPYRIGHT.txt). The AMD and Intel headers in `thirdparty/` are under the MIT licence too.
+
+The DLLs have their own licences. If you ship them with a game, read these first and include their texts:
+[AMD's](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md) and
+[Intel's](https://github.com/intel/xess/blob/de0fb9c1c510/LICENSE.txt), with its `third-party-programs.txt`.
+
+FSR, FidelityFX and Radeon are trademarks of AMD. XeSS is a trademark of Intel.

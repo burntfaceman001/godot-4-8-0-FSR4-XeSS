@@ -193,6 +193,11 @@ Comment: AccessKit
 Copyright: 2023, The AccessKit Authors.
 License: Expat
 
+Files: thirdparty/amd-ffx-api/*
+Comment: AMD FidelityFX SDK API headers
+Copyright: 2026, Advanced Micro Devices, Inc.
+License: Expat
+
 Files: thirdparty/amd-fsr/*
 Comment: AMD FidelityFX Super Resolution
 Copyright: 2021, Advanced Micro Devices, Inc.
@@ -678,6 +683,11 @@ Comment: xatlas
 Copyright: 2018-2020, Jonathan Young
  2013, Thekla, Inc
  2006, NVIDIA Corporation, Ignacio Castano
+License: Expat
+
+Files: thirdparty/xess/*
+Comment: Intel XeSS SDK API header
+Copyright: 2026, Intel Corporation
 License: Expat
 
 Files: thirdparty/zlib/*

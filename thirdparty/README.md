@@ -17,6 +17,18 @@ Files extracted from upstream source:
 - `LICENSE-MIT`
 
 
+## amd-ffx-api
+
+- Upstream: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+- Version: 2.4.0 (2026)
+- License: MIT
+
+Files extracted from upstream source (folder `Kits/FidelityFX`):
+
+- `api/include/ffx_api.h` and `api/include/ffx_api_types.h`
+- `upscalers/include/ffx_upscale.h`
+
+
 ## amd-fsr
 
 - Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR
@@ -1387,6 +1399,17 @@ Files extracted from upstream source:
 Patches:
 
 - `0001-missing-stdlib-include.patch` ([GH-126238](https://github.com/godotengine/godot/pull/126238))
+
+
+## xess
+
+- Upstream: https://github.com/intel/xess
+- Version: git (de0fb9c1c510, 2026)
+- License: MIT (the header; the DLL has its own licence and is not included)
+
+Files extracted from upstream source:
+
+- `inc/xess/xess.h`, with line endings changed to LF
 
 
 ## zlib
