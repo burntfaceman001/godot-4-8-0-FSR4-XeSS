@@ -19,8 +19,20 @@ This is an unofficial build. It is not made or endorsed by the Godot project, AM
 | SDFGI fix | Used on the same PC. |
 | Builds | Only the Windows x86_64 editor, cross-compiled on Linux with MinGW. Export templates, MSVC and builds for other systems are untested. |
 
-On that PC, one GPU-limited scene at 3440x1440 ran at 75 FPS native and 107 FPS with FSR 4 at 65% render scale. FSR 4
-itself took about 3.1 ms of GPU time. XeSS hasn't been measured.
+On that PC, one GPU-limited scene at 3440x1440 ran at 75 FPS native and 107 FPS with FSR 4 at 65% render scale.
+
+GPU time of the upscaler itself, in milliseconds, on the RX 7900 XTX:
+
+| Upscaler | 1080p, 65% scale | 1080p, 100% scale | 3440x1440, 65% scale | 3440x1440, 100% scale |
+|---|---|---|---|---|
+| FSR 4 (INT8) | 1.37 | 1.43 | 3.0 | 3.8 |
+| XeSS | 0.72 | 0.78 | 1.53 | 1.71 |
+| FSR 4 INT8-Lite* | 0.65 | 0.69 | 1.5 | 1.64 |
+
+\* **Not part of this repository.** INT8-Lite was run through [OptiScaler](https://github.com/optiscaler/OptiScaler) with a
+separate DLL. This build with AMD's files from the table below gives the FSR 4 (INT8) row.
+
+These are single measurements on one card and say nothing about picture quality. Other cards will differ.
 
 Reports from other cards are welcome. Please include the log lines that start with `FSR 4:` or `XeSS:`.
 
