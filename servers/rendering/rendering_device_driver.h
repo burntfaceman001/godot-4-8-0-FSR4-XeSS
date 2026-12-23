@@ -956,6 +956,17 @@ public:
 	virtual const FragmentShadingRateCapabilities &get_fragment_shading_rate_capabilities() = 0;
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() = 0;
 	virtual String get_api_name() const = 0;
+
+	// What a Vulkan library outside the engine needs to work on this device. False for other APIs and cards.
+	struct VulkanInterop {
+		uint64_t device = 0;
+		uint64_t physical_device = 0;
+		void *get_device_proc_addr = nullptr;
+		String features;
+	};
+	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const { return false; }
+	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const { return 0; }
+	virtual void device_wait_idle() {}
 	virtual String get_api_version() const = 0;
 	virtual String get_pipeline_cache_uuid() const = 0;
 	virtual const Capabilities &get_capabilities() const = 0;

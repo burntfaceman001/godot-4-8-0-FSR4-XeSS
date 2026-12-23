@@ -629,6 +629,24 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
 
+	// Used by AMD's FSR 4 library, which checks what the card supports and not what was switched on.
+	VkPhysicalDeviceProperties amd_properties = {};
+	vkGetPhysicalDeviceProperties(physical_device, &amd_properties);
+	// RPG_FSR_ANY_CARD=1 lets the older FSR versions in the same library be tested on other cards.
+	const bool amd_card = amd_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_AMD || OS::get_singleton()->has_environment("RPG_FSR_ANY_CARD");
+	amd_interop_enabled = amd_card && amd_properties.apiVersion >= VK_API_VERSION_1_2;
+	if (amd_interop_enabled) {
+		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_MAINTENANCE_4_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, false);
+	}
+
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan device extension count (VkResult error %d).", err));
@@ -1520,6 +1538,64 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			multiview_features.multiviewTessellationShader = multiview_capabilities.tessellation_shader_is_supported;
 			create_info_next = &multiview_features;
 		}
+	}
+
+	// Features for AMD's FSR 4 library: ask the card about each one and switch on whatever it has.
+	VkPhysicalDeviceDescriptorIndexingFeatures amd_descriptor_indexing = {};
+	VkPhysicalDevice8BitStorageFeatures amd_storage_8bit = {};
+	VkPhysicalDeviceScalarBlockLayoutFeatures amd_scalar_layout = {};
+	VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures amd_subgroup_types = {};
+	VkPhysicalDeviceSubgroupSizeControlFeatures amd_subgroup_size = {};
+	VkPhysicalDeviceCooperativeMatrixFeaturesKHR amd_cooperative_matrix = {};
+	VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR amd_compute_derivatives = {};
+	VkPhysicalDeviceShaderIntegerDotProductFeatures amd_integer_dot = {};
+	VkPhysicalDeviceMaintenance4Features amd_maintenance4 = {};
+	VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures amd_demote = {};
+	VkPhysicalDeviceShaderFloat8FeaturesEXT amd_float8 = {};
+	VkPhysicalDeviceSynchronization2Features amd_synchronization2 = {};
+	if (amd_interop_enabled && context_driver->functions_get().GetPhysicalDeviceFeatures2 != nullptr) {
+		VkBaseOutStructure *first = nullptr;
+		VkBaseOutStructure *last = nullptr;
+		auto add = [&](void *p_struct, VkStructureType p_type, const char *p_extension) {
+			if (p_extension != nullptr && !enabled_device_extension_names.has(p_extension)) {
+				return;
+			}
+			VkBaseOutStructure *item = (VkBaseOutStructure *)p_struct;
+			item->sType = p_type;
+			item->pNext = nullptr;
+			if (last != nullptr) {
+				last->pNext = item;
+			} else {
+				first = item;
+			}
+			last = item;
+		};
+		// The first four are part of Vulkan 1.2.
+		add(&amd_descriptor_indexing, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES, nullptr);
+		add(&amd_storage_8bit, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES, nullptr);
+		add(&amd_scalar_layout, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES, nullptr);
+		add(&amd_subgroup_types, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES, nullptr);
+		add(&amd_subgroup_size, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
+		add(&amd_cooperative_matrix, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+		add(&amd_compute_derivatives, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+		add(&amd_integer_dot, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES, VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME);
+		add(&amd_maintenance4, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES, VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
+		add(&amd_demote, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES, VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
+		add(&amd_float8, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+		add(&amd_synchronization2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+
+		VkPhysicalDeviceFeatures2 supported = {};
+		supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		supported.pNext = first;
+		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported);
+
+		amd_cooperative_matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+		last->pNext = (VkBaseOutStructure *)create_info_next;
+		create_info_next = first;
+
+		amd_interop_features = vformat("cooperative matrix %d, compute derivatives %d, integer dot product %d, subgroup size %d, 8-bit storage %d, maintenance4 %d, float8 %d, synchronization2 %d",
+				amd_cooperative_matrix.cooperativeMatrix, amd_compute_derivatives.computeDerivativeGroupLinear, amd_integer_dot.shaderIntegerDotProduct, amd_subgroup_size.subgroupSizeControl,
+				amd_storage_8bit.storageBuffer8BitAccess, amd_maintenance4.maintenance4, amd_float8.shaderFloat8, amd_synchronization2.synchronization2);
 	}
 
 	VkDeviceCreateInfo create_info = {};
@@ -7336,6 +7412,88 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 			return 0;
 		}
 	}
+}
+
+// AMD's FSR library puts its textures and buffers in the last video memory type that fits. On AMD cards the last ones
+// are uncached (VK_AMD_device_coherent_memory), which is far slower, so the library is not told that they fit.
+namespace {
+
+PFN_vkGetDeviceProcAddr interop_get_device_proc_addr = nullptr;
+PFN_vkGetBufferMemoryRequirements interop_buffer_requirements = nullptr;
+PFN_vkGetImageMemoryRequirements interop_image_requirements = nullptr;
+PFN_vkGetBufferMemoryRequirements2KHR interop_buffer_requirements_2 = nullptr;
+uint32_t interop_uncached_types = 0;
+
+uint32_t interop_cached_types(uint32_t p_types) {
+	const uint32_t cached = p_types & ~interop_uncached_types;
+	return cached != 0 ? cached : p_types;
+}
+
+VKAPI_ATTR void VKAPI_CALL interop_get_buffer_requirements(VkDevice p_device, VkBuffer p_buffer, VkMemoryRequirements *r_requirements) {
+	interop_buffer_requirements(p_device, p_buffer, r_requirements);
+	r_requirements->memoryTypeBits = interop_cached_types(r_requirements->memoryTypeBits);
+}
+
+VKAPI_ATTR void VKAPI_CALL interop_get_image_requirements(VkDevice p_device, VkImage p_image, VkMemoryRequirements *r_requirements) {
+	interop_image_requirements(p_device, p_image, r_requirements);
+	r_requirements->memoryTypeBits = interop_cached_types(r_requirements->memoryTypeBits);
+}
+
+VKAPI_ATTR void VKAPI_CALL interop_get_buffer_requirements_2(VkDevice p_device, const VkBufferMemoryRequirementsInfo2 *p_info, VkMemoryRequirements2 *r_requirements) {
+	interop_buffer_requirements_2(p_device, p_info, r_requirements);
+	r_requirements->memoryRequirements.memoryTypeBits = interop_cached_types(r_requirements->memoryRequirements.memoryTypeBits);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL interop_device_proc_addr(VkDevice p_device, const char *p_name) {
+	PFN_vkVoidFunction function = interop_get_device_proc_addr(p_device, p_name);
+	if (function == nullptr) {
+		return nullptr;
+	}
+	if (strcmp(p_name, "vkGetBufferMemoryRequirements") == 0) {
+		interop_buffer_requirements = (PFN_vkGetBufferMemoryRequirements)function;
+		return (PFN_vkVoidFunction)interop_get_buffer_requirements;
+	}
+	if (strcmp(p_name, "vkGetImageMemoryRequirements") == 0) {
+		interop_image_requirements = (PFN_vkGetImageMemoryRequirements)function;
+		return (PFN_vkVoidFunction)interop_get_image_requirements;
+	}
+	if (strcmp(p_name, "vkGetBufferMemoryRequirements2KHR") == 0) {
+		interop_buffer_requirements_2 = (PFN_vkGetBufferMemoryRequirements2KHR)function;
+		return (PFN_vkVoidFunction)interop_get_buffer_requirements_2;
+	}
+	return function;
+}
+
+} // namespace
+
+bool RenderingDeviceDriverVulkan::get_vulkan_interop(VulkanInterop &r_interop) const {
+	if (!amd_interop_enabled) {
+		return false;
+	}
+	interop_get_device_proc_addr = context_driver->functions_get().GetDeviceProcAddr;
+	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
+	vmaGetMemoryProperties(allocator, &memory_properties);
+	interop_uncached_types = 0;
+	int hidden = 0;
+	for (uint32_t i = 0; i < memory_properties->memoryTypeCount; i++) {
+		if (memory_properties->memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD)) {
+			interop_uncached_types |= 1u << i;
+			hidden++;
+		}
+	}
+	r_interop.device = (uint64_t)vk_device;
+	r_interop.physical_device = (uint64_t)physical_device;
+	r_interop.get_device_proc_addr = (void *)interop_device_proc_addr;
+	r_interop.features = amd_interop_features + vformat(", uncached memory types hidden %d", hidden);
+	return interop_get_device_proc_addr != nullptr;
+}
+
+uint64_t RenderingDeviceDriverVulkan::command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const {
+	return (uint64_t)((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer;
+}
+
+void RenderingDeviceDriverVulkan::device_wait_idle() {
+	vkDeviceWaitIdle(vk_device);
 }
 
 uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
