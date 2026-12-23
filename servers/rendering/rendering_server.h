@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
+#include "core/templates/safe_refcount.h"
 #include "core/io/image.h"
 #include "core/templates/rid.h"
 #include "core/variant/typed_array.h"
@@ -63,6 +65,12 @@ class RenderingDevice;
 
 class RenderingServer : public Object {
 	GDCLASS(RenderingServer, Object);
+
+	static inline SafeFlag fsr4_available{ false };
+	static inline SafeNumeric<uint32_t> fsr4_history_serial{ 0 };
+	static inline char fsr4_version[64] = {};
+	static inline SafeNumeric<uint32_t> upscaler_gpu_usec{ 0 };
+	static inline Mutex fsr4_mutex;
 
 	static RenderingServer *singleton;
 
@@ -1031,6 +1039,16 @@ public:
 	virtual bool has_feature(RSE::Features p_feature) const = 0;
 #endif
 	virtual bool has_os_feature(const String &p_feature) const = 0;
+
+	// FSR 4. The renderer reports what it found; the game reads it and asks for a history reset after a camera cut.
+	static void set_fsr4_info(bool p_available, const String &p_version);
+	static uint32_t get_fsr4_history_serial() { return fsr4_history_serial.get(); }
+	bool is_fsr4_available() const { return fsr4_available.is_set(); }
+	String get_fsr4_version() const;
+	// GPU milliseconds that FSR 2 or FSR 4 took in the last measured frame, 0 when neither ran.
+	static void set_upscaler_gpu_time(double p_msec) { upscaler_gpu_usec.set(uint32_t(MAX(p_msec, 0.0) * 1000.0)); }
+	double get_upscaler_gpu_time() const { return upscaler_gpu_usec.get() / 1000.0; }
+	void fsr4_reset_history() { fsr4_history_serial.increment(); }
 
 	virtual void set_debug_generate_wireframes(bool p_generate) = 0;
 

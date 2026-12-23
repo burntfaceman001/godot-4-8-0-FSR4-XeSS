@@ -1834,6 +1834,30 @@
 				This method does nothing and always returns [code]false[/code].
 			</description>
 		</method>
+		<method name="fsr4_reset_history">
+			<return type="void" />
+			<description>
+				Makes FSR 4 forget earlier frames once. Call it when the camera jumps.
+			</description>
+		</method>
+		<method name="get_upscaler_gpu_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the GPU time in milliseconds that FSR 2 or FSR 4 took in the last measured frame, or [code]0.0[/code] when neither ran.
+			</description>
+		</method>
+		<method name="get_fsr4_version" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the FSR version in use, or the one that would be used. Empty when FSR 4 is not available.
+			</description>
+		</method>
+		<method name="is_fsr4_available" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the graphics card, the driver and AMD's DLLs offer FSR 4.
+			</description>
+		</method>
 		<method name="has_os_feature" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="feature" type="String" />
@@ -5435,7 +5459,10 @@
 			Use nearest-neighbor filtering for the viewport's 3D buffer. This looks crisper than [constant VIEWPORT_SCALING_3D_MODE_BILINEAR] and has no additional rendering cost. The amount of scaling can be set using [member Viewport.scaling_3d_scale]. Values greater than [code]1.0[/code] are not supported and bilinear downsampling will be used instead. A value of [code]1.0[/code] disables scaling.
 			[b]Note:[/b] When using the [b]Nearest[/b] scaling mode, to avoid uneven pixel scaling, it's highly recommended to use a value equal to an integer divisor with a dividend of [code]1[/code]. For example, it's best to use a scale of [code]0.5[/code] (1/2), [code]0.3333[/code] (1/3), [code]0.25[/code] (1/4), [code]0.2[/code] (1/5), and so on.
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="6" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_FSR4" value="6" enum="ViewportScaling3DMode">
+			Use AMD FSR 4 upscaling for the viewport's 3D buffer. Needs a supported AMD graphics card, Windows, the Vulkan driver, the Forward+ renderer and AMD's DLLs beside the executable; falls back to FSR 2 otherwise. See [method is_fsr4_available].
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="7" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
 		</constant>
 		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">

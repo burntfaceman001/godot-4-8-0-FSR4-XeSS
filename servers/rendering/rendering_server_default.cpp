@@ -142,6 +142,8 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 		uint64_t base_cpu = RSG::utilities->get_captured_timestamp_cpu_time(0);
 		uint64_t base_gpu = RSG::utilities->get_captured_timestamp_gpu_time(0);
+		uint64_t upscale_begin = 0;
+		double upscale_msec = 0.0;
 		for (uint32_t i = 0; i < RSG::utilities->get_captured_timestamps_count(); i++) {
 			uint64_t time_cpu = RSG::utilities->get_captured_timestamp_cpu_time(i);
 			uint64_t time_gpu = RSG::utilities->get_captured_timestamp_gpu_time(i);
@@ -150,6 +152,10 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 			if (name.begins_with("vp_")) {
 				RSG::viewport->handle_timestamp(name, time_cpu, time_gpu);
+			} else if (name == "upscale_begin") {
+				upscale_begin = time_gpu;
+			} else if (name == "upscale_end") {
+				upscale_msec += double(time_gpu - upscale_begin) / 1000000.0;
 			}
 
 			if (RSG::utilities->capturing_timestamps) {
@@ -160,6 +166,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		}
 
 		frame_profile = new_profile;
+		set_upscaler_gpu_time(upscale_msec);
 	}
 
 	frame_profile_frame = RSG::utilities->get_captured_timestamps_frame();

@@ -44,6 +44,20 @@
 RenderingServer *RenderingServer::singleton = nullptr;
 RenderingServer *(*RenderingServer::create_func)() = nullptr;
 
+void RenderingServer::set_fsr4_info(bool p_available, const String &p_version) {
+	MutexLock lock(fsr4_mutex);
+	const CharString version = p_version.utf8();
+	const int length = MIN(version.length(), int(sizeof(fsr4_version)) - 1);
+	memcpy(fsr4_version, version.get_data(), length);
+	fsr4_version[length] = 0;
+	fsr4_available.set_to(p_available);
+}
+
+String RenderingServer::get_fsr4_version() const {
+	MutexLock lock(fsr4_mutex);
+	return String::utf8(fsr4_version);
+}
+
 RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
@@ -2934,6 +2948,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_SPATIAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_NEAREST);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_FSR4);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_SCALING_3D_MODE_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_UPDATE_DISABLED);
@@ -3545,6 +3560,10 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_default_clear_color", "color"), &RenderingServer::set_default_clear_color);
 
 	ClassDB::bind_method(D_METHOD("has_os_feature", "feature"), &RenderingServer::has_os_feature);
+	ClassDB::bind_method(D_METHOD("is_fsr4_available"), &RenderingServer::is_fsr4_available);
+	ClassDB::bind_method(D_METHOD("get_fsr4_version"), &RenderingServer::get_fsr4_version);
+	ClassDB::bind_method(D_METHOD("get_upscaler_gpu_time"), &RenderingServer::get_upscaler_gpu_time);
+	ClassDB::bind_method(D_METHOD("fsr4_reset_history"), &RenderingServer::fsr4_reset_history);
 	ClassDB::bind_method(D_METHOD("set_debug_generate_wireframes", "generate"), &RenderingServer::set_debug_generate_wireframes);
 
 	ClassDB::bind_method(D_METHOD("is_render_loop_enabled"), &RenderingServer::is_render_loop_enabled);
@@ -3776,7 +3795,7 @@ void RenderingServer::init() {
 		String mode_hints;
 		String mode_hints_metal;
 		{
-			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2" };
+			Vector<String> mode_hints_arr = { "Nearest (Fastest):5", "Bilinear (Fastest):0", "FSR 1.0 (Fast):1", "FSR 2.2 (Slow):2", "FSR 4 (AMD Vulkan):6" };
 			mode_hints = String(",").join(mode_hints_arr);
 
 			mode_hints_arr.push_back("MetalFX (Spatial - Fast):3");
@@ -3790,6 +3809,12 @@ void RenderingServer::init() {
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
+	GLOBAL_DEF("rendering/scaling_3d/fsr4_version", "");
+	GLOBAL_DEF("rendering/scaling_3d/fsr4_debug", false);
+	GLOBAL_DEF("rendering/scaling_3d/fsr4_ortho_depth", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr4_ortho_depth_m", PROPERTY_HINT_RANGE, "1,100,0.1"), 15.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr4_ortho_focus_m", PROPERTY_HINT_RANGE, "0,1000,0.1"), 70.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr4_sharpening", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0f);
 
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/default_filters/texture_mipmap_bias", PROPERTY_HINT_RANGE, "-2,2,0.001"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/decals/filter", PROPERTY_HINT_ENUM, "Nearest (Fast),Linear (Fast),Nearest Mipmap (Fast),Linear Mipmap (Fast),Nearest Mipmap Anisotropic (Average),Linear Mipmap Anisotropic (Average)"), RSE::DECAL_FILTER_LINEAR_MIPMAPS);
