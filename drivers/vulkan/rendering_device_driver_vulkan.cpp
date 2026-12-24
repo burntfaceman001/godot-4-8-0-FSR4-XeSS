@@ -36,6 +36,7 @@
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/rendering_server.h"
 
 #include <thirdparty/misc/smolv.h>
 
@@ -698,14 +699,18 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	amd_interop_enabled = amd_card && amd_properties.apiVersion >= VK_API_VERSION_1_2;
 	if (amd_interop_enabled) {
 		_register_requested_device_extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, false);
+	}
+	// AMD's frame generation runs on cards of every brand.
+	frame_generation_possible = amd_properties.apiVersion >= VK_API_VERSION_1_2 && VulkanHooks::get_singleton() == nullptr && FrameGenerationVulkan::has_files();
+	if (amd_interop_enabled || frame_generation_possible) {
 		_register_requested_device_extension(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_MAINTENANCE_4_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, false);
 		_register_requested_device_extension(VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME, false);
-		_register_requested_device_extension(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, false);
-		_register_requested_device_extension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME, false);
 	}
 
 	_load_xess();
@@ -1420,8 +1425,13 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 
 	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 	const uint32_t max_queue_count_per_family = 1;
-	static const float queue_priorities[max_queue_count_per_family] = {};
+	// AMD's frame generation needs up to three queues that nothing else uses. The engine itself never picks them.
+	const uint32_t extra_queue_count = frame_generation_possible ? 3 : 0;
+	const VkQueueFlags special_queue_flags = VK_QUEUE_VIDEO_DECODE_BIT_KHR | VK_QUEUE_VIDEO_ENCODE_BIT_KHR | VK_QUEUE_OPTICAL_FLOW_BIT_NV;
+	static const float queue_priorities[max_queue_count_per_family + 3] = { 0.0f, 1.0f, 1.0f, 1.0f };
+	created_queue_counts.resize(queue_family_count);
 	for (uint32_t i = 0; i < queue_family_count; i++) {
+		created_queue_counts[i] = 0;
 		if ((queue_family_properties[i].queueFlags & queue_flags_mask) == 0) {
 			// We ignore creating queues in families that don't support any of the operations we require.
 			continue;
@@ -1430,12 +1440,14 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 		VkDeviceQueueCreateInfo create_info = {};
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 		create_info.queueFamilyIndex = i;
-		create_info.queueCount = MIN(queue_family_properties[i].queueCount, max_queue_count_per_family);
+		const uint32_t extra = (queue_family_properties[i].queueFlags & special_queue_flags) == 0 ? extra_queue_count : 0;
+		create_info.queueCount = MIN(queue_family_properties[i].queueCount, max_queue_count_per_family + extra);
 		create_info.pQueuePriorities = queue_priorities;
 		r_queue_create_info.push_back(create_info);
+		created_queue_counts[i] = create_info.queueCount;
 
 		// Prepare the vectors where the queues will be filled out.
-		queue_families[i].resize(create_info.queueCount);
+		queue_families[i].resize(MIN(create_info.queueCount, max_queue_count_per_family));
 	}
 
 	return OK;
@@ -1616,7 +1628,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures amd_demote = {};
 	VkPhysicalDeviceShaderFloat8FeaturesEXT amd_float8 = {};
 	VkPhysicalDeviceSynchronization2Features amd_synchronization2 = {};
-	if (amd_interop_enabled && context_driver->functions_get().GetPhysicalDeviceFeatures2 != nullptr) {
+	VkPhysicalDeviceTimelineSemaphoreFeatures amd_timeline_semaphore = {};
+	if ((amd_interop_enabled || frame_generation_possible) && context_driver->functions_get().GetPhysicalDeviceFeatures2 != nullptr) {
 		VkBaseOutStructure *first = nullptr;
 		VkBaseOutStructure *last = nullptr;
 		auto add = [&](void *p_struct, VkStructureType p_type, const char *p_extension) {
@@ -1633,7 +1646,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			}
 			last = item;
 		};
-		// The first four are part of Vulkan 1.2.
+		// The first five are part of Vulkan 1.2.
+		add(&amd_timeline_semaphore, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, nullptr);
 		add(&amd_descriptor_indexing, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES, nullptr);
 		add(&amd_storage_8bit, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES, nullptr);
 		add(&amd_scalar_layout, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES, nullptr);
@@ -1652,6 +1666,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		supported.pNext = first;
 		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &supported);
 
+		frame_generation_timeline = amd_timeline_semaphore.timelineSemaphore;
 		amd_cooperative_matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
 		last->pNext = (VkBaseOutStructure *)create_info_next;
 		create_info_next = first;
@@ -3613,17 +3628,37 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		thread_local LocalVector<VkSwapchainKHR> swapchains;
 		thread_local LocalVector<uint32_t> image_indices;
 		thread_local LocalVector<VkResult> results;
+		thread_local LocalVector<VkSemaphore> generation_semaphores;
 		swapchains.clear();
 		image_indices.clear();
+		generation_semaphores.clear();
+		int64_t generation_index = -1;
 
 		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
 			SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
 			swapchains.push_back(swap_chain->vk_swapchain);
 			DEV_ASSERT(swap_chain->image_index < swap_chain->images.size());
 			image_indices.push_back(swap_chain->image_index);
+			if (swap_chain->frame_generation) {
+				generation_index = i;
+			}
 		}
 
-		results.resize(swapchains.size());
+		// AMD's swap chain only takes a present of its own. The other windows are presented together as always.
+		if (generation_index >= 0) {
+			if (p_cmd_buffers.size() > 0) {
+				// One semaphore per swap chain, in the same order.
+				generation_semaphores.push_back(wait_semaphores[generation_index]);
+				wait_semaphores.remove_at(generation_index);
+			} else if (p_swap_chains.size() == 1) {
+				generation_semaphores = wait_semaphores;
+				wait_semaphores.clear();
+			}
+			swapchains.remove_at(generation_index);
+			image_indices.remove_at(generation_index);
+		}
+
+		results.resize(p_swap_chains.size());
 
 		VkPresentInfoKHR present_info = {};
 		present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -3634,24 +3669,57 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		present_info.pImageIndices = image_indices.ptr();
 		present_info.pResults = results.ptr();
 
-		device_queue.submit_mutex.lock();
+		err = VK_SUCCESS;
+		if (!swapchains.is_empty()) {
+			device_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
-		if (swappy_frame_pacer_enable) {
-			err = SwappyVk_queuePresent(device_queue.queue, &present_info);
-		} else {
-			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
-		}
+			if (swappy_frame_pacer_enable) {
+				err = SwappyVk_queuePresent(device_queue.queue, &present_info);
+			} else {
+				err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+			}
 #else
-		err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
 #endif
 
-		device_queue.submit_mutex.unlock();
+			device_queue.submit_mutex.unlock();
+		}
+
+		if (generation_index >= 0) {
+			const SwapChain *swap_chain = (const SwapChain *)(p_swap_chains[generation_index].id);
+			present_info.waitSemaphoreCount = generation_semaphores.size();
+			present_info.pWaitSemaphores = generation_semaphores.ptr();
+			present_info.swapchainCount = 1;
+			present_info.pSwapchains = &swap_chain->vk_swapchain;
+			present_info.pImageIndices = &swap_chain->image_index;
+			present_info.pResults = nullptr;
+
+			queues_lock(true);
+			frame_generation.finish_frame();
+			queues_lock(false);
+
+			device_queue.submit_mutex.lock();
+			const VkResult generation_result = frame_generation.present(device_queue.queue, &present_info);
+			device_queue.submit_mutex.unlock();
+
+			// AMD's code does not fill in the results. The ones after it move up by one place.
+			results.insert(generation_index, generation_result);
+			if (err == VK_SUCCESS) {
+				err = generation_result;
+			}
+		}
 
 		// Set the index to an invalid value. If any of the swap chains returned out of date, indicate it should be resized the next time it's acquired.
 		bool any_result_is_out_of_date = false;
 		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
 			SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
 			swap_chain->image_index = UINT_MAX;
+			if (swap_chain == frame_generation_swap_chain) {
+				if (!swap_chain->frame_generation) {
+					frames_shown++;
+				}
+				RenderingServer::set_frames_shown(frames_shown + frame_generation.get_present_count());
+			}
 			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
 				any_result_is_out_of_date = true;
@@ -3959,7 +4027,16 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 			SwappyVk_destroySwapchain(vk_device, swap_chain->vk_swapchain);
 		}
 #endif
-		device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
+		if (swap_chain->frame_generation) {
+			frames_shown += frame_generation.get_present_count();
+			queues_lock(true);
+			frame_generation.destroy_swap_chain();
+			queues_lock(false);
+			swap_chain->frame_generation = false;
+			RenderingServer::set_frame_generation_running(false);
+		} else {
+			device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
+		}
 		swap_chain->vk_swapchain = VK_NULL_HANDLE;
 	}
 
@@ -3988,6 +4065,10 @@ RenderingDeviceDriver::SwapChainID RenderingDeviceDriverVulkan::swap_chain_creat
 	// Create an empty swap chain until it is resized.
 	SwapChain *swap_chain = memnew(SwapChain);
 	swap_chain->surface = p_surface;
+	if (frame_generation_swap_chain == nullptr) {
+		// The main window is always the first one.
+		frame_generation_swap_chain = swap_chain;
+	}
 	return SwapChainID(swap_chain);
 }
 
@@ -4165,8 +4246,31 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.compositeAlpha = composite_alpha;
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
-	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	if (swap_chain == frame_generation_swap_chain) {
+		if (!frame_generation_loaded) {
+			_load_frame_generation(command_queue);
+		}
+		swap_chain->frame_generation_asked = _use_frame_generation(swap_chain);
+		FrameGenerationVulkan::Queues generation_queues;
+		if (swap_chain->frame_generation_asked && _find_frame_generation_queues(command_queue, swap_chain->surface, generation_queues)) {
+			if (swap_chain->rdd_color_space != COLOR_SPACE_REC709_NONLINEAR_SRGB || surface_transform_bits != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+				print_line("Frame generation: off, because the window uses HDR output or is rotated.");
+			} else {
+				queues_lock(true);
+				swap_chain->frame_generation = frame_generation.create_swap_chain(swap_create_info, generation_queues, swap_chain->vk_swapchain) == VK_SUCCESS;
+				queues_lock(false);
+				if (!swap_chain->frame_generation) {
+					RenderingServer::set_frame_generation_info(false, frame_generation.get_start_problem());
+				}
+			}
+		}
+		RenderingServer::set_frame_generation_running(swap_chain->frame_generation);
+	}
+
+	if (!swap_chain->frame_generation) {
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 	if (swappy_frame_pacer_enable) {
@@ -4198,12 +4302,15 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	}
 #endif
 
+	auto get_images = [&](uint32_t *r_count, VkImage *r_images) {
+		return swap_chain->frame_generation ? frame_generation.get_images(r_count, r_images) : device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, r_count, r_images);
+	};
 	uint32_t image_count = 0;
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
+	err = get_images(&image_count, nullptr);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
 	swap_chain->images.resize(image_count);
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
+	err = get_images(&image_count, swap_chain->images.ptr());
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
 	VkImageViewCreateInfo view_create_info = {};
@@ -4241,7 +4348,8 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	// AMD's frame generation reads the finished picture in a shader.
+	attachment.finalLayout = swap_chain->frame_generation ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
 	VkAttachmentReference2KHR color_reference = {};
 	color_reference.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2_KHR;
@@ -4319,6 +4427,11 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 		r_resize_required = true;
 		return FramebufferID();
 	}
+	if (swap_chain == frame_generation_swap_chain && swap_chain->frame_generation_asked != _use_frame_generation(swap_chain)) {
+		// Frame generation was switched on or off.
+		r_resize_required = true;
+		return FramebufferID();
+	}
 
 	VkResult err;
 	VkSemaphore semaphore = VK_NULL_HANDLE;
@@ -4346,7 +4459,11 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired.push_back(command_queue);
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
-	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	if (swap_chain->frame_generation) {
+		err = frame_generation.acquire(semaphore, &swap_chain->image_index);
+	} else {
+		err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	}
 	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
 		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
 		bool semaphore_recreated = _recreate_image_semaphore(command_queue, semaphore_index, true);
@@ -4491,6 +4608,9 @@ void RenderingDeviceDriverVulkan::swap_chain_free(SwapChainID p_swap_chain) {
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	_swap_chain_release(swap_chain);
+	if (swap_chain == frame_generation_swap_chain) {
+		frame_generation_swap_chain = nullptr;
+	}
 
 	memdelete(swap_chain);
 }
@@ -7640,7 +7760,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL interop_device_proc_addr(VkDevice p_dev
 } // namespace
 
 bool RenderingDeviceDriverVulkan::get_vulkan_interop(VulkanInterop &r_interop) const {
-	if (!amd_interop_enabled) {
+	if (!amd_interop_enabled && !frame_generation_possible) {
 		return false;
 	}
 	interop_get_device_proc_addr = context_driver->functions_get().GetDeviceProcAddr;
@@ -7657,6 +7777,7 @@ bool RenderingDeviceDriverVulkan::get_vulkan_interop(VulkanInterop &r_interop) c
 	r_interop.device = (uint64_t)vk_device;
 	r_interop.physical_device = (uint64_t)physical_device;
 	r_interop.get_device_proc_addr = (void *)interop_device_proc_addr;
+	r_interop.amd_card = amd_interop_enabled;
 	r_interop.features = amd_interop_features + vformat(", uncached memory types hidden %d", hidden);
 	return interop_get_device_proc_addr != nullptr;
 }
@@ -7671,6 +7792,82 @@ RenderingDeviceDriver::XeSSInterop RenderingDeviceDriverVulkan::get_xess_interop
 
 uint64_t RenderingDeviceDriverVulkan::command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const {
 	return (uint64_t)((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer;
+}
+
+void RenderingDeviceDriverVulkan::_load_frame_generation(const CommandQueue *p_game_queue) {
+	frame_generation_loaded = true;
+	String problem;
+	VulkanInterop interop;
+	if (!frame_generation_possible) {
+		problem = FrameGenerationVulkan::has_files() ? "needs Vulkan 1.2" : "AMD's frame generation DLL is not beside the executable";
+	} else if (!frame_generation_timeline) {
+		problem = "the graphics card has no timeline semaphores";
+	} else if (!get_vulkan_interop(interop)) {
+		problem = "no access to the Vulkan device";
+	} else {
+		problem = frame_generation.load(physical_device, vk_device, interop.get_device_proc_addr);
+	}
+	if (problem.is_empty()) {
+		FrameGenerationVulkan::Queues queues;
+		if (!_find_frame_generation_queues(p_game_queue, frame_generation_swap_chain->surface, queues)) {
+			problem = "the graphics driver offers too few queues";
+		}
+	}
+	if (!problem.is_empty()) {
+		print_line(vformat("Frame generation: not available (%s).", problem));
+	}
+	RenderingServer::set_frame_generation_info(problem.is_empty(), problem);
+}
+
+// AMD's swap chain wants queues that nothing else submits to: one that can show pictures on this window, one for waiting
+// on images, and one for compute if there is a queue left.
+bool RenderingDeviceDriverVulkan::_find_frame_generation_queues(const CommandQueue *p_game_queue, RenderingContextDriver::SurfaceID p_surface, FrameGenerationVulkan::Queues &r_queues) {
+	// The first queue of a family is free only when the engine doesn't use it.
+	TightLocalVector<uint32_t> next;
+	next.resize(created_queue_counts.size());
+	for (uint32_t i = 0; i < next.size(); i++) {
+		next[i] = !queue_families[i].is_empty() && queue_families[i][0].virtual_count == 0 ? 0 : 1;
+	}
+	auto take = [&](VkQueueFlags p_with, VkQueueFlags p_without, bool p_present, FrameGenerationVulkan::QueueSlot &r_slot) {
+		for (uint32_t i = 0; r_slot.queue == VK_NULL_HANDLE && i < next.size(); i++) {
+			const VkQueueFlags flags = queue_family_properties[i].queueFlags;
+			if (next[i] >= created_queue_counts[i] || (flags & p_with) != p_with || (flags & p_without) != 0) {
+				continue;
+			}
+			if (p_present && !context_driver->queue_family_supports_present(physical_device, i, p_surface)) {
+				continue;
+			}
+			vkGetDeviceQueue(vk_device, i, next[i]++, &r_slot.queue);
+			r_slot.family = i;
+		}
+	};
+
+	r_queues.game.queue = queue_families[p_game_queue->queue_family][p_game_queue->queue_index].queue;
+	r_queues.game.family = p_game_queue->queue_family;
+	take(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, 0, true, r_queues.present);
+	take(VK_QUEUE_COMPUTE_BIT, 0, true, r_queues.present);
+	take(VK_QUEUE_TRANSFER_BIT, 0, true, r_queues.present);
+	take(VK_QUEUE_TRANSFER_BIT, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, false, r_queues.acquire);
+	take(VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT, false, r_queues.acquire);
+	take(0, 0, false, r_queues.acquire);
+	take(VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT, false, r_queues.async_compute);
+	take(VK_QUEUE_COMPUTE_BIT, 0, false, r_queues.async_compute);
+	return r_queues.present.queue != VK_NULL_HANDLE && r_queues.acquire.queue != VK_NULL_HANDLE;
+}
+
+bool RenderingDeviceDriverVulkan::_use_frame_generation(const SwapChain *p_swap_chain) const {
+	return p_swap_chain == frame_generation_swap_chain && RenderingServer::is_frame_generation_wanted() && RenderingServer::get_singleton()->is_frame_generation_available();
+}
+
+void RenderingDeviceDriverVulkan::frame_generation_prepare(CommandBufferID p_cmd_buffer, const FrameGenerationInput &p_input) {
+	// AMD's code may wait for every queue, for example when frame generation starts after a menu.
+	queues_lock(true);
+	frame_generation.prepare(((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, p_input);
+	queues_lock(false);
+	if (frame_generation.has_failed()) {
+		// The next frame goes back to the normal swap chain.
+		RenderingServer::set_frame_generation_info(false, "AMD's library does not run on this graphics card, see the log");
+	}
 }
 
 void RenderingDeviceDriverVulkan::queues_lock(bool p_lock) {

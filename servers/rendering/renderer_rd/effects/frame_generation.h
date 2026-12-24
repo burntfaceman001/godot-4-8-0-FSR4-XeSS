@@ -1,0 +1,75 @@
+/**************************************************************************/
+/*  frame_generation.h                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/templates/paged_allocator.h"
+#include "servers/rendering/renderer_rd/effects/fsr4.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/rendering_device_driver.h"
+
+#define RB_SCOPE_FRAME_GENERATION SNAME("frame_generation")
+#define RB_FRAME_GENERATION_WORLD SNAME("world")
+
+namespace RendererRD {
+
+// Collects what frame generation needs from a finished 3D picture and hands it to the driver, which owns AMD's library
+// because it replaces the swap chain.
+class FrameGenerationEffect {
+	struct CallbackArgs {
+		FrameGenerationEffect *owner = nullptr;
+		RenderingDeviceDriver::FrameGenerationInput input;
+	};
+
+	PagedAllocator<CallbackArgs, true, 16> args_allocator;
+	uint32_t history_serial = 0;
+
+	static void _callback(RenderingDeviceDriver *p_driver, RenderingDeviceDriver::CommandBufferID p_command_buffer, CallbackArgs *p_args);
+
+public:
+	struct Parameters {
+		FSR4Effect *fsr4 = nullptr;
+		Ref<RenderSceneBuffersRD> render_buffers;
+		Projection projection;
+		Transform3D camera;
+		float z_near = 0.0f;
+		float z_far = 0.0f;
+		Vector2 jitter;
+		float delta_time = 0.0f;
+	};
+
+	// True for the 3D picture that fills the main window while frame generation runs.
+	static bool is_used_by(const Ref<RenderSceneBuffersRD> &p_render_buffers);
+
+	// Call when the 3D picture is finished and nothing of the interface has been drawn.
+	void prepare(const Parameters &p_params);
+};
+
+} // namespace RendererRD

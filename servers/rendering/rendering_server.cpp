@@ -72,6 +72,20 @@ String RenderingServer::get_xess_version() const {
 	return String::utf8(xess_version);
 }
 
+void RenderingServer::set_frame_generation_info(bool p_available, const String &p_status) {
+	MutexLock lock(fsr4_mutex);
+	const CharString status = p_status.utf8();
+	const int length = MIN(status.length(), int(sizeof(frame_generation_status)) - 1);
+	memcpy(frame_generation_status, status.get_data(), length);
+	frame_generation_status[length] = 0;
+	frame_generation_available.set_to(p_available);
+}
+
+String RenderingServer::get_frame_generation_status() const {
+	MutexLock lock(fsr4_mutex);
+	return String::utf8(frame_generation_status);
+}
+
 RenderingServer *RenderingServer::get_singleton() {
 	return singleton;
 }
@@ -3581,6 +3595,12 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_xess_version"), &RenderingServer::get_xess_version);
 	ClassDB::bind_method(D_METHOD("get_upscaler_gpu_time"), &RenderingServer::get_upscaler_gpu_time);
 	ClassDB::bind_method(D_METHOD("fsr4_reset_history"), &RenderingServer::fsr4_reset_history);
+	ClassDB::bind_method(D_METHOD("is_frame_generation_available"), &RenderingServer::is_frame_generation_available);
+	ClassDB::bind_method(D_METHOD("get_frame_generation_status"), &RenderingServer::get_frame_generation_status);
+	ClassDB::bind_method(D_METHOD("set_frame_generation_enabled", "enabled"), &RenderingServer::set_frame_generation_enabled);
+	ClassDB::bind_method(D_METHOD("is_frame_generation_enabled"), &RenderingServer::is_frame_generation_enabled);
+	ClassDB::bind_method(D_METHOD("is_frame_generation_running"), &RenderingServer::is_frame_generation_running);
+	ClassDB::bind_method(D_METHOD("get_frames_shown"), &RenderingServer::get_frames_shown);
 	ClassDB::bind_method(D_METHOD("set_debug_generate_wireframes", "generate"), &RenderingServer::set_debug_generate_wireframes);
 
 	ClassDB::bind_method(D_METHOD("is_render_loop_enabled"), &RenderingServer::is_render_loop_enabled);
@@ -3826,6 +3846,7 @@ void RenderingServer::init() {
 	}
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/scale", PROPERTY_HINT_RANGE, "0.1,2.0,0.0001"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/scaling_3d/fsr_sharpness", PROPERTY_HINT_RANGE, "0,2,0.01"), 0.2f);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/frame_generation/debug_view", PROPERTY_HINT_ENUM, "Off,Mark Generated Frames,AMD Debug View,Only Generated Frames"), 0);
 	GLOBAL_DEF("rendering/scaling_3d/fsr4_version", "");
 	GLOBAL_DEF("rendering/scaling_3d/fsr4_debug", false);
 	GLOBAL_DEF("rendering/scaling_3d/fsr4_ortho_depth", true);

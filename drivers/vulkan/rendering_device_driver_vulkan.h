@@ -33,6 +33,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
+#include "drivers/vulkan/frame_generation_vulkan.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "servers/rendering/rendering_device_driver.h"
@@ -150,6 +151,14 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool amd_interop_enabled = false;
 	String amd_interop_features;
 	XeSSInterop xess_interop;
+
+	FrameGenerationVulkan frame_generation;
+	bool frame_generation_possible = false; // AMD's files are there and the card is new enough.
+	bool frame_generation_loaded = false;
+	bool frame_generation_timeline = false;
+	SwapChain *frame_generation_swap_chain = nullptr; // The one of the main window.
+	uint64_t frames_shown = 0;
+	TightLocalVector<uint32_t> created_queue_counts;
 	HashMap<CharString, bool> requested_device_extensions;
 	HashSet<CharString> enabled_device_extension_names;
 	TightLocalVector<TightLocalVector<Queue>> queue_families;
@@ -201,6 +210,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 
 	void _register_requested_device_extension(const CharString &p_extension_name, bool p_required);
 	void _load_xess();
+	void _load_frame_generation(const CommandQueue *p_game_queue);
+	bool _find_frame_generation_queues(const CommandQueue *p_game_queue, RenderingContextDriver::SurfaceID p_surface, FrameGenerationVulkan::Queues &r_queues);
+	bool _use_frame_generation(const SwapChain *p_swap_chain) const;
 	Error _initialize_device_extensions();
 	void _check_driver_workarounds(const VkPhysicalDeviceProperties &p_device_properties, const VkPhysicalDeviceDriverPropertiesKHR *p_driver_properties);
 	void _get_device_properties();
@@ -444,6 +456,8 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		bool frame_generation_asked = false; // What the game wanted when this was made, also when AMD's part failed.
+		bool frame_generation = false;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif
@@ -809,6 +823,7 @@ public:
 	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const override final;
 	virtual XeSSInterop get_xess_interop() const override final;
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const override final;
+	virtual void frame_generation_prepare(CommandBufferID p_cmd_buffer, const FrameGenerationInput &p_input) override final;
 	virtual void queues_lock(bool p_lock) override final;
 	virtual void device_wait_idle() override final;
 	virtual String get_api_version() const override final;

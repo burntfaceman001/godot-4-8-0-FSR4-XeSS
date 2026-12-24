@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/fsr4.h"
+#include "servers/rendering/renderer_rd/effects/frame_generation.h"
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
@@ -775,6 +776,7 @@ private:
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	RendererRD::FSR4Effect *fsr4_effect = nullptr;
 	RendererRD::XeSSEffect *xess_effect = nullptr;
+	RendererRD::FrameGenerationEffect *frame_generation_effect = nullptr;
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
 

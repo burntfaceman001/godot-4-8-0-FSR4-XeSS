@@ -1840,6 +1840,43 @@
 				Makes FSR 4 and XeSS forget earlier frames once. Call it when the camera jumps.
 			</description>
 		</method>
+		<method name="get_frame_generation_status" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns why AMD FSR frame generation can't run. Empty when it can.
+			</description>
+		</method>
+		<method name="get_frames_shown" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many pictures the main window has shown so far, real and generated ones. Compare two calls to get the frames per second that the player sees.
+			</description>
+		</method>
+		<method name="is_frame_generation_available" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when AMD FSR frame generation can run on the main window. Known after the first frame was drawn. See [method get_frame_generation_status].
+			</description>
+		</method>
+		<method name="is_frame_generation_enabled" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when frame generation is wanted, even if it isn't available.
+			</description>
+		</method>
+		<method name="is_frame_generation_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while AMD's swap chain shows the main window.
+			</description>
+		</method>
+		<method name="set_frame_generation_enabled">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Switches AMD FSR frame generation for the main window on or off. A calculated picture is shown between every two real ones. Needs Windows, the Vulkan driver, the Forward+ renderer, and AMD's [code]amd_fidelityfx_loader_vk.dll[/code] and [code]amd_fidelityfx_framegeneration_vk.dll[/code] beside the executable. It works with every upscaler and on every brand of graphics card with enough queues.
+			</description>
+		</method>
 		<method name="get_upscaler_gpu_time" qualifiers="const">
 			<return type="float" />
 			<description>

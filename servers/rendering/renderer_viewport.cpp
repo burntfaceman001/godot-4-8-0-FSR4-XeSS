@@ -975,8 +975,21 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
 
+			// Frame generation needs the motion of the 3D picture that fills the main window.
+			const bool fills_window = vp->viewport_to_screen_rect == Rect2() || vp->viewport_to_screen_rect == Rect2(Point2(), vp->size);
+			const bool frame_generation = p_swap_buffers && vp->viewport_to_screen == DisplayServerEnums::MAIN_WINDOW_ID && fills_window && RenderingServer::is_frame_generation_active();
+			if (frame_generation && !vp->force_motion_vectors) {
+				_viewport_set_force_motion_vectors(vp, true);
+				vp->frame_generation_motion_vectors = true;
+			} else if (!frame_generation && vp->frame_generation_motion_vectors) {
+				_viewport_set_force_motion_vectors(vp, false);
+				vp->frame_generation_motion_vectors = false;
+			}
+			RenderingServer::set_frame_generation_render_target(frame_generation ? vp->render_target : RID());
+
 			// render standard mono camera
 			_draw_viewport(vp);
+			RenderingServer::set_frame_generation_render_target(RID());
 
 			if (vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && (!vp->viewport_render_direct_to_screen || !RSG::rasterizer->is_low_end())) {
 				//copy to screen if set as such

@@ -1918,6 +1918,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	bool using_upscaling = scale_type != SCALE_NONE;
+	const bool using_frame_generation = !is_reflection_probe && rb_data.is_valid() && RendererRD::FrameGenerationEffect::is_used_by(rb);
 
 	// check if we need motion vectors
 	bool motion_vectors_required;
@@ -1927,7 +1928,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		motion_vectors_required = true;
 	} else if (!is_reflection_probe && using_taa) {
 		motion_vectors_required = true;
-	} else if (!is_reflection_probe && using_upscaling) {
+	} else if (!is_reflection_probe && (using_upscaling || using_frame_generation)) {
 		motion_vectors_required = true;
 	} else {
 		motion_vectors_required = false;
@@ -1955,7 +1956,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_voxelgi = false;
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
-	bool using_motion_pass = rb_data.is_valid() && using_upscaling;
+	// Without MSAA the motion pass also serves frame generation. With MSAA everything draws its own motion, as with TAA.
+	const bool frame_generation_motion_pass = using_frame_generation && !using_taa && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED;
+	bool using_motion_pass = rb_data.is_valid() && (using_upscaling || frame_generation_motion_pass);
 
 	if (is_reflection_probe) {
 		uint32_t resolution = light_storage->reflection_probe_instance_get_resolution(p_render_data->reflection_probe);
@@ -2356,7 +2359,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4 || scale_type == SCALE_XESS) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4 || scale_type == SCALE_XESS || using_frame_generation) {
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -2563,8 +2566,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		bool compositor_needs_resolved_depth = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::CompositorEffectCallbackType::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT);
 		bool using_dof = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
-		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || compositor_needs_resolved_depth);
-		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors) && rb->has_velocity_buffer(true);
+		bool resolve_transparent_depth = (using_taa || using_upscaling || using_frame_generation || using_dof || compositor_needs_resolved_depth);
+		bool resolve_velocity_buffer = (using_taa || using_upscaling || using_frame_generation || ce_needs_motion_vectors) && rb->has_velocity_buffer(true);
 
 		RENDER_TIMESTAMP("Resolve Color");
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
@@ -2723,6 +2726,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RENDER_TIMESTAMP("Tonemap");
 
 		_render_buffers_post_process_and_tonemap(p_render_data);
+	}
+
+	if (using_frame_generation) {
+		RD::get_singleton()->draw_command_begin_label("Frame Generation");
+		RENDER_TIMESTAMP("Prepare Frame Generation");
+
+		RendererRD::FrameGenerationEffect::Parameters params;
+		params.fsr4 = fsr4_effect;
+		params.render_buffers = rb;
+		params.projection = p_render_data->scene_data->cam_projection;
+		params.camera = p_render_data->scene_data->cam_transform;
+		params.z_near = p_render_data->scene_data->z_near;
+		params.z_far = p_render_data->scene_data->z_far;
+		params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+		params.delta_time = float(time_step);
+		frame_generation_effect->prepare(params);
+
+		RD::get_singleton()->draw_command_end_label();
 	}
 
 	if (rb_data.is_valid()) {
@@ -5463,6 +5484,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	fsr4_effect = memnew(RendererRD::FSR4Effect);
 	xess_effect = memnew(RendererRD::XeSSEffect);
+	frame_generation_effect = memnew(RendererRD::FrameGenerationEffect);
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	ss_effects = memnew(RendererRD::SSEffects);
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -5489,6 +5511,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (fsr4_effect) {
 		memdelete(fsr4_effect);
 		fsr4_effect = nullptr;
+	}
+
+	if (frame_generation_effect) {
+		memdelete(frame_generation_effect);
+		frame_generation_effect = nullptr;
 	}
 
 	if (xess_effect) {

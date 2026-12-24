@@ -1,9 +1,11 @@
-# Godot 4.8.0 with FSR 4 and XeSS
+# Godot 4.8.0 with FSR 4, XeSS and FSR frame generation
 
-The official [Godot 4.8-stable](https://github.com/godotengine/godot/tree/4.8-stable) source with two extra 3D upscalers:
+The official [Godot 4.8-stable](https://github.com/godotengine/godot/tree/4.8-stable) source with two extra 3D upscalers and frame generation:
 
 - **AMD FSR 4**, through AMD's own Vulkan DLLs, on the AMD cards that AMD supports.
 - **Intel XeSS**, through Intel's own DLL, meant for Intel, NVIDIA and AMD cards.
+- **AMD FSR 3.1.6 frame generation**, through AMD's own Vulkan DLLs, not tied to a card brand. It shows a calculated
+  picture between every two real ones.
 
 It also fixes the position of SDFGI light under an orthographic camera.
 
@@ -16,6 +18,7 @@ This is an unofficial build. It is not made or endorsed by the Godot project, AM
 |---|---|
 | FSR 4 | Runs on one PC with a Radeon RX 7900 XTX on Windows (FSR 4.1.2). No other card has run it. |
 | XeSS | Runs on the same RX 7900 XTX. **No Intel or NVIDIA card has run it yet.** |
+| Frame generation | **No real graphics card has run it yet.** Checked with a software Vulkan driver under Wine: picture order, resize, VSync, fullscreen, switching on and off. |
 | SDFGI fix | Used on the same PC. |
 | Builds | Only the Windows x86_64 editor, cross-compiled on Linux with MinGW. Export templates, MSVC and builds for other systems are untested. |
 
@@ -34,7 +37,7 @@ separate DLL. This build with AMD's files from the table below gives the FSR 4 (
 
 These are single measurements on one card and say nothing about picture quality. Other cards will differ.
 
-Reports from other cards are welcome. Please include the log lines that start with `FSR 4:` or `XeSS:`.
+Reports from other cards are welcome. Please include the log lines that start with `FSR 4:`, `XeSS:` or `Frame generation:`.
 
 ## What you need
 
@@ -47,6 +50,7 @@ Reports from other cards are welcome. Please include the log lines that start wi
 | For | Files | Where to get them |
 |---|---|---|
 | FSR 4 | `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` | [FidelityFX SDK v2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/signedbin), folder `Kits/FidelityFX/signedbin` |
+| Frame generation | `amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_framegeneration_vk.dll` | The same AMD folder |
 | XeSS | `libxess.dll` | [intel/xess at de0fb9c1c510](https://github.com/intel/xess/tree/de0fb9c1c510/bin), folder `bin` |
 
 Each upscaler works without the other's files. If the files, the card or the driver don't fit, the engine still starts and
@@ -77,6 +81,26 @@ New in `RenderingServer`:
 | `fsr4_reset_history()` | Call it after a camera cut or teleport. Works for both FSR 4 and XeSS |
 
 A project that names `SCALING_3D_MODE_FSR4` or `SCALING_3D_MODE_XESS` in a script won't compile on the official Godot.
+
+### Frame generation
+
+```gdscript
+if RenderingServer.is_frame_generation_available():
+	RenderingServer.set_frame_generation_enabled(true)
+else:
+	print(RenderingServer.get_frame_generation_status())
+```
+
+Works in the main window with every upscaler choice, also with none. The interface is kept out of the calculated picture.
+
+- AMD advises 60 real FPS or more. With VSync on, real FPS is held to half of the screen's refresh rate.
+- The card's driver must offer separate queues for showing pictures and for waiting on the screen, and graphics memory
+  that the processor can't see. Some integrated graphics lack one of these; frame generation then stays off.
+- **Only one program at a time.** AMD's Vulkan DLL shares its signals with every other program that uses it, and two of
+  them freeze each other. This build refuses to start it while another program has it. It can't stop another program from
+  starting it later.
+- Not supported: HDR output, 2D HDR, 2D MSAA, and a 3D view that doesn't fill the window.
+- `rendering/frame_generation/debug_view`: 1 marks calculated pictures, 2 shows AMD's debug view, 3 shows only them.
 
 ### FSR 4 settings
 
@@ -120,6 +144,8 @@ differences:
 3. The FSR 4 scaling mode (`servers/rendering/renderer_rd/effects/fsr4.cpp`).
 4. The XeSS scaling mode (`servers/rendering/renderer_rd/effects/xess.cpp`).
 5. The SDFGI fix (`servers/rendering/renderer_rd/shaders/environment/gi.glsl`). The upscalers don't need it.
+6. Frame generation (`drivers/vulkan/frame_generation_vulkan.cpp` and
+   `servers/rendering/renderer_rd/effects/frame_generation.cpp`).
 
 For developers without a supported Radeon: with the environment variable `RPG_FSR_ANY_CARD` set and `fsr4_version` at
 `3.1`, other cards can run the older FSR 3.1 from the same AMD DLL. That tests the integration, not FSR 4 itself.

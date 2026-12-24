@@ -71,6 +71,12 @@ class RenderingServer : public Object {
 	static inline char fsr4_version[64] = {};
 	static inline SafeFlag xess_available{ false };
 	static inline char xess_version[64] = {};
+	static inline SafeFlag frame_generation_available{ false };
+	static inline SafeFlag frame_generation_wanted{ false };
+	static inline SafeFlag frame_generation_running{ false };
+	static inline char frame_generation_status[256] = {};
+	static inline SafeNumeric<uint64_t> frames_shown{ 0 };
+	static inline RID frame_generation_render_target; // Render thread only.
 	static inline SafeNumeric<uint32_t> upscaler_gpu_usec{ 0 };
 	static inline Mutex fsr4_mutex;
 
@@ -1055,6 +1061,22 @@ public:
 	static void set_upscaler_gpu_time(double p_msec) { upscaler_gpu_usec.set(uint32_t(MAX(p_msec, 0.0) * 1000.0)); }
 	double get_upscaler_gpu_time() const { return upscaler_gpu_usec.get() / 1000.0; }
 	void fsr4_reset_history() { fsr4_history_serial.increment(); }
+	// Frame generation. The renderer reports whether it can run and why not; the game switches it on.
+	static void set_frame_generation_info(bool p_available, const String &p_status);
+	static void set_frame_generation_running(bool p_running) { frame_generation_running.set_to(p_running); }
+	static bool is_frame_generation_wanted() { return frame_generation_wanted.is_set(); }
+	static bool is_frame_generation_active() { return frame_generation_running.is_set(); }
+	// The render target of the 3D picture that is being drawn, if frame generation needs it.
+	static void set_frame_generation_render_target(RID p_render_target) { frame_generation_render_target = p_render_target; }
+	static RID get_frame_generation_render_target() { return frame_generation_render_target; }
+	static void set_frames_shown(uint64_t p_count) { frames_shown.set(p_count); }
+	bool is_frame_generation_available() const { return frame_generation_available.is_set(); }
+	String get_frame_generation_status() const;
+	void set_frame_generation_enabled(bool p_enabled) { frame_generation_wanted.set_to(p_enabled); }
+	bool is_frame_generation_enabled() const { return frame_generation_wanted.is_set(); }
+	bool is_frame_generation_running() const { return frame_generation_running.is_set(); }
+	// Pictures that the main window has shown so far, real and generated ones.
+	uint64_t get_frames_shown() const { return frames_shown.get(); }
 
 	virtual void set_debug_generate_wireframes(bool p_generate) = 0;
 

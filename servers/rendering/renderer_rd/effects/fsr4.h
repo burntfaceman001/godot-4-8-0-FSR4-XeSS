@@ -118,6 +118,15 @@ public:
 	~FSR4Effect();
 
 	bool is_available() const { return available; }
+
+	// The depth that AMD's libraries get, also for frame generation.
+	struct Depth {
+		RID texture;
+		float z_near = 0.0f;
+		float z_far = 0.0f;
+		float fovy = 0.0f;
+	};
+	Depth make_depth(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_projection, float p_z_near, float p_z_far);
 	// Null when AMD's library refuses; the caller then uses FSR 2.
 	FSR4Context *create_context(const Size2i &p_internal_size, const Size2i &p_target_size);
 	void upscale(const Parameters &p_params);

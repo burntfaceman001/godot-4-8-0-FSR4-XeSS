@@ -962,6 +962,7 @@ public:
 		uint64_t device = 0;
 		uint64_t physical_device = 0;
 		void *get_device_proc_addr = nullptr;
+		bool amd_card = false;
 		String features;
 	};
 	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const { return false; }
@@ -977,6 +978,24 @@ public:
 	};
 	virtual XeSSInterop get_xess_interop() const { return { .status = "needs the Vulkan driver" }; }
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const { return 0; }
+
+	// What frame generation needs to know about a frame. The images are native handles that shaders can read.
+	struct FrameGenerationInput {
+		uint64_t world = 0; // The finished picture before the interface is drawn over it, as large as the window.
+		uint64_t depth = 0; // R32, reversed perspective.
+		uint64_t velocity = 0; // R16G16, in parts of the picture.
+		DataFormat world_format = DATA_FORMAT_MAX;
+		Size2i display_size;
+		Size2i render_size;
+		Vector2 jitter;
+		Transform3D camera;
+		float delta_time = 0.0f;
+		float z_near = 0.0f;
+		float z_far = 0.0f;
+		float fovy = 0.0f;
+		bool reset = false;
+	};
+	virtual void frame_generation_prepare(CommandBufferID p_cmd_buffer, const FrameGenerationInput &p_input) {}
 	// Keeps other threads from submitting work while an outside library uses the queues itself.
 	virtual void queues_lock(bool p_lock) {}
 	virtual void device_wait_idle() {}

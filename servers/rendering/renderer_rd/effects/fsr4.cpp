@@ -121,7 +121,7 @@ int find_version() {
 void FSR4Effect::_load() {
 	RenderingDeviceDriver *driver = RD::get_singleton()->get_device_driver();
 	RenderingDeviceDriver::VulkanInterop interop;
-	if (!driver->get_vulkan_interop(interop)) {
+	if (!driver->get_vulkan_interop(interop) || !interop.amd_card) {
 		print_line("FSR 4: not available (needs an AMD graphics card and the Vulkan driver).");
 		return;
 	}
@@ -337,65 +337,71 @@ FSR4Effect::~FSR4Effect() {
 	depth_shader.version_free(depth_shader_version);
 }
 
-void FSR4Effect::upscale(const Parameters &p_params) {
-	Ref<RenderSceneBuffersRD> rb = p_params.render_buffers;
-	const Size2i internal_size = rb->get_internal_size();
-
-	if (!rb->has_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH)) {
-		rb->create_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
+FSR4Effect::Depth FSR4Effect::make_depth(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_projection, float p_z_near, float p_z_far) {
+	const Size2i internal_size = p_render_buffers->get_internal_size();
+	if (!p_render_buffers->has_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH)) {
+		p_render_buffers->create_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT);
 	}
-	const RID depth_copy = rb->get_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH);
-
-	CallbackArgs *args = args_allocator.alloc();
-	args->owner = this;
-	args->ffx = p_params.context->ffx;
-	args->internal_size = internal_size;
-	args->target_size = rb->get_target_size();
-	args->jitter = p_params.jitter;
-	args->delta_time = p_params.delta_time;
-	args->sharpness = CLAMP(GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr4_sharpening"), 0.0f, 1.0f);
-	args->debug_view = GLOBAL_GET_CACHED(bool, "rendering/scaling_3d/fsr4_debug");
+	Depth depth;
+	depth.texture = p_render_buffers->get_texture(RB_SCOPE_FSR4, RB_FSR4_DEPTH);
 
 	DepthPushConstant push_constant = {};
 	push_constant.size[0] = internal_size.width;
 	push_constant.size[1] = internal_size.height;
-	push_constant.z_near = p_params.z_near;
-	push_constant.z_far = p_params.z_far;
+	push_constant.z_near = p_z_near;
+	push_constant.z_far = p_z_far;
 
-	const bool orthogonal = p_params.projection.is_orthogonal();
-	if (orthogonal && GLOBAL_GET_CACHED(bool, "rendering/scaling_3d/fsr4_ortho_depth")) {
+	if (p_projection.is_orthogonal() && GLOBAL_GET_CACHED(bool, "rendering/scaling_3d/fsr4_ortho_depth")) {
 		// FSR expects a perspective camera and misses uncovered ground in evenly spaced depth. The copy it gets is
 		// bent so that the focus sits hero_distance metres from a pretend lens. The game's picture doesn't change.
 		const float hero_distance = MAX(GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr4_ortho_depth_m"), 0.1f);
 		push_constant.convert = 1;
 		push_constant.hero_distance = hero_distance;
 		push_constant.focus = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr4_ortho_focus_m");
-		args->z_near = hero_distance * Math::exp(-4.0f);
-		args->z_far = hero_distance * Math::exp(4.0f);
-		const float half_height = 1.0f / Math::abs(float(p_params.projection.columns[1][1]));
-		args->fovy = 2.0f * Math::atan(half_height / hero_distance);
+		depth.z_near = hero_distance * Math::exp(-4.0f);
+		depth.z_far = hero_distance * Math::exp(4.0f);
+		const float half_height = 1.0f / Math::abs(float(p_projection.columns[1][1]));
+		depth.fovy = 2.0f * Math::atan(half_height / hero_distance);
 	} else {
-		const real_t fov = p_params.projection.get_fov();
-		const real_t aspect = p_params.projection.get_aspect();
-		args->z_near = p_params.z_near;
-		args->z_far = p_params.z_far;
-		args->fovy = Math::deg_to_rad(p_params.projection.get_fovy(fov, 1.0 / aspect));
+		const real_t fov = p_projection.get_fov();
+		const real_t aspect = p_projection.get_aspect();
+		depth.z_near = p_z_near;
+		depth.z_far = p_z_far;
+		depth.fovy = Math::deg_to_rad(p_projection.get_fovy(fov, 1.0 / aspect));
 	}
 
-	{
-		UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-		const RID shader = depth_shader.version_get_shader(depth_shader_version, 0);
-		const RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, rb->get_depth_texture() }));
-		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, depth_copy);
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	const RID shader = depth_shader.version_get_shader(depth_shader_version, 0);
+	const RID sampler = MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_render_buffers->get_depth_texture() }));
+	RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, depth.texture);
 
-		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, depth_pipeline);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_dest), 0);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(DepthPushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.width, internal_size.height, 1);
-		RD::get_singleton()->compute_list_end();
-	}
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, depth_pipeline);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source, u_dest), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(DepthPushConstant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.width, internal_size.height, 1);
+	RD::get_singleton()->compute_list_end();
+	return depth;
+}
+
+void FSR4Effect::upscale(const Parameters &p_params) {
+	Ref<RenderSceneBuffersRD> rb = p_params.render_buffers;
+	const Depth depth = make_depth(rb, p_params.projection, p_params.z_near, p_params.z_far);
+	const RID depth_copy = depth.texture;
+
+	CallbackArgs *args = args_allocator.alloc();
+	args->owner = this;
+	args->ffx = p_params.context->ffx;
+	args->internal_size = rb->get_internal_size();
+	args->target_size = rb->get_target_size();
+	args->jitter = p_params.jitter;
+	args->delta_time = p_params.delta_time;
+	args->sharpness = CLAMP(GLOBAL_GET_CACHED(float, "rendering/scaling_3d/fsr4_sharpening"), 0.0f, 1.0f);
+	args->debug_view = GLOBAL_GET_CACHED(bool, "rendering/scaling_3d/fsr4_debug");
+	args->z_near = depth.z_near;
+	args->z_far = depth.z_far;
+	args->fovy = depth.fovy;
 
 	const uint32_t history_serial = RenderingServer::get_fsr4_history_serial();
 	args->reset = p_params.context->first_frame || p_params.context->history_serial != history_serial;

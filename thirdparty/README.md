@@ -27,6 +27,9 @@ Files extracted from upstream source (folder `Kits/FidelityFX`):
 
 - `api/include/ffx_api.h` and `api/include/ffx_api_types.h`
 - `upscalers/include/ffx_upscale.h`
+- `api/include/vk/ffx_api_vk.h`
+- `framegeneration/include/ffx_framegeneration.h`, `framegeneration/include/ffx_framegeneration_api_types.h` and
+  `framegeneration/include/vk/ffx_api_framegeneration_vk.h`
 
 
 ## amd-fsr
