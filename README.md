@@ -19,7 +19,7 @@ This is an unofficial build. It is not made or endorsed by the Godot project, AM
 |---|---|
 | FSR 4 | Runs on one PC with a Radeon RX 7900 XTX on Windows (FSR 4.1.2). No other card has run it. |
 | XeSS | Runs on the same RX 7900 XTX. **No Intel or NVIDIA card has run it yet.** |
-| DLSS | **No real graphics card has run it yet.** Checked with a software Vulkan driver under Wine and a stand-in for the bridge DLL: picture direction, sizes, jitter, resize, 100%, resets, fallback. |
+| DLSS | **No GeForce card has run it yet.** On the same RX 7900 XTX, OptiScaler took its inputs and ran FSR 4.1.2 with them. Also checked with a software Vulkan driver under Wine and a stand-in for the bridge DLL: picture direction, sizes, jitter, resize, 100%, resets, fallback. |
 | Frame generation | **No real graphics card has run it yet.** Checked with a software Vulkan driver under Wine: picture order, resize, VSync, fullscreen, switching on and off. |
 | SDFGI fix | Used on the same PC. |
 | Builds | Only the Windows x86_64 editor, cross-compiled on Linux with MinGW. Export templates, MSVC and builds for other systems are untested. |
