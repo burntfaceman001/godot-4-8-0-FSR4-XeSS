@@ -36,6 +36,7 @@
 #include "core/config/project_settings.h"
 #include "core/version.h"
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
+#include "drivers/vulkan/dlss_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
 #ifndef DEV_ENABLED
@@ -458,6 +459,12 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 #endif
 	if (want_debug_utils) {
 		_register_requested_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME, false);
+	}
+
+	for (const CharString &name : DLSSVulkan::find_instance_extensions()) {
+		if (!requested_instance_extensions.has(name)) {
+			_register_requested_instance_extension(name, false);
+		}
 	}
 
 	// Load instance extensions that are available.

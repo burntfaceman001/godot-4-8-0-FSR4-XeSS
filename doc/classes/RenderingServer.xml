@@ -1837,7 +1837,7 @@
 		<method name="fsr4_reset_history">
 			<return type="void" />
 			<description>
-				Makes FSR 4 and XeSS forget earlier frames once. Call it when the camera jumps.
+				Makes FSR 4, XeSS and DLSS forget earlier frames once. Call it when the camera jumps.
 			</description>
 		</method>
 		<method name="get_frame_generation_status" qualifiers="const">
@@ -1880,13 +1880,25 @@
 		<method name="get_upscaler_gpu_time" qualifiers="const">
 			<return type="float" />
 			<description>
-				Returns the GPU time in milliseconds that FSR 2, FSR 4 or XeSS took in the last measured frame, or [code]0.0[/code] when neither ran.
+				Returns the GPU time in milliseconds that FSR 2, FSR 4, XeSS or DLSS took in the last measured frame, or [code]0.0[/code] when neither ran.
 			</description>
 		</method>
 		<method name="get_fsr4_version" qualifiers="const">
 			<return type="String" />
 			<description>
 				Returns the FSR version in use, or the one that would be used. Empty when FSR 4 is not available.
+			</description>
+		</method>
+		<method name="get_dlss_status" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns why DLSS is not available. Empty when it is.
+			</description>
+		</method>
+		<method name="is_dlss_available" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the graphics card, the driver and NVIDIA's DLL offer DLSS.
 			</description>
 		</method>
 		<method name="get_xess_version" qualifiers="const">
@@ -5514,7 +5526,10 @@
 		<constant name="VIEWPORT_SCALING_3D_MODE_XESS" value="7" enum="ViewportScaling3DMode">
 			Use Intel XeSS upscaling for the viewport's 3D buffer. Needs Windows, the Vulkan driver, the Forward+ renderer and Intel's [code]libxess.dll[/code] beside the executable; falls back to FSR 2 otherwise. See [method is_xess_available].
 		</constant>
-		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="8" enum="ViewportScaling3DMode">
+		<constant name="VIEWPORT_SCALING_3D_MODE_DLSS" value="8" enum="ViewportScaling3DMode">
+			Use NVIDIA DLSS upscaling for the viewport's 3D buffer. Needs a GeForce RTX card, Windows, the Vulkan driver, the Forward+ renderer and [code]dlss_bridge.dll[/code] and [code]nvngx_dlss.dll[/code] beside the executable; falls back to FSR 2 otherwise. See [method is_dlss_available].
+		</constant>
+		<constant name="VIEWPORT_SCALING_3D_MODE_MAX" value="9" enum="ViewportScaling3DMode">
 			Represents the size of the [enum ViewportScaling3DMode] enum.
 		</constant>
 		<constant name="VIEWPORT_UPDATE_DISABLED" value="0" enum="ViewportUpdateMode">

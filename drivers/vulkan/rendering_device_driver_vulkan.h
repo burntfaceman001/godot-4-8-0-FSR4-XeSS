@@ -822,6 +822,7 @@ public:
 	virtual String get_api_name() const override final;
 	virtual bool get_vulkan_interop(VulkanInterop &r_interop) const override final;
 	virtual XeSSInterop get_xess_interop() const override final;
+	virtual DLSSInterop get_dlss_interop() const override final;
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const override final;
 	virtual void frame_generation_prepare(CommandBufferID p_cmd_buffer, const FrameGenerationInput &p_input) override final;
 	virtual void queues_lock(bool p_lock) override final;

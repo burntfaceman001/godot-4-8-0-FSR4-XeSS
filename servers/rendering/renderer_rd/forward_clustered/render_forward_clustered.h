@@ -33,6 +33,7 @@
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
+#include "servers/rendering/renderer_rd/effects/dlss.h"
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/fsr4.h"
 #include "servers/rendering/renderer_rd/effects/frame_generation.h"
@@ -101,6 +102,7 @@ public:
 		RendererRD::FSR2Context *fsr2_context = nullptr;
 		RendererRD::FSR4Context *fsr4_context = nullptr;
 		RendererRD::XeSSContext *xess_context = nullptr;
+		RendererRD::DLSSContext *dlss_context = nullptr;
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		RendererRD::MFXTemporalContext *mfx_temporal_context = nullptr;
 #endif
@@ -156,6 +158,9 @@ public:
 
 		bool ensure_xess(RendererRD::XeSSEffect *p_effect);
 		RendererRD::XeSSContext *get_xess_context() const { return xess_context; }
+
+		bool ensure_dlss(RendererRD::DLSSEffect *p_effect);
+		RendererRD::DLSSContext *get_dlss_context() const { return dlss_context; }
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
@@ -776,6 +781,7 @@ private:
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	RendererRD::FSR4Effect *fsr4_effect = nullptr;
 	RendererRD::XeSSEffect *xess_effect = nullptr;
+	RendererRD::DLSSEffect *dlss_effect = nullptr;
 	RendererRD::FrameGenerationEffect *frame_generation_effect = nullptr;
 	RendererRD::MotionVectorsStore *motion_vectors_store = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;

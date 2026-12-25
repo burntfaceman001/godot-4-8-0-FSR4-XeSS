@@ -110,6 +110,13 @@ bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_xess(Rende
 	return xess_context != nullptr;
 }
 
+bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_dlss(RendererRD::DLSSEffect *p_effect) {
+	if (dlss_context == nullptr) {
+		dlss_context = p_effect->create_context();
+	}
+	return dlss_context != nullptr && !dlss_context->feature->failed;
+}
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 bool RenderForwardClustered::RenderBufferDataForwardClustered::ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect) {
 	if (mfx_temporal_context == nullptr) {
@@ -160,6 +167,11 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	if (xess_context) {
 		memdelete(xess_context);
 		xess_context = nullptr;
+	}
+
+	if (dlss_context) {
+		memdelete(dlss_context);
+		dlss_context = nullptr;
 	}
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -1884,6 +1896,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	fsr4_effect->collect_retired();
 	xess_effect->collect_retired();
+	dlss_effect->collect_retired();
 
 	bool using_debug_mvs = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS;
 	bool using_taa = rb->get_use_taa();
@@ -1893,6 +1906,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		SCALE_FSR2,
 		SCALE_FSR4,
 		SCALE_XESS,
+		SCALE_DLSS,
 		SCALE_MFX,
 	} scale_type = SCALE_NONE;
 
@@ -1905,6 +1919,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_XESS:
 			scale_type = SCALE_XESS;
+			break;
+		case RSE::VIEWPORT_SCALING_3D_MODE_DLSS:
+			scale_type = SCALE_DLSS;
 			break;
 		case RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL:
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -2359,7 +2376,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		if (using_motion_pass) {
-			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4 || scale_type == SCALE_XESS || using_frame_generation) {
+			if (scale_type == SCALE_MFX || scale_type == SCALE_FSR4 || scale_type == SCALE_XESS || scale_type == SCALE_DLSS || using_frame_generation) {
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
@@ -2609,6 +2626,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (scale_type == SCALE_XESS && !rb_data->ensure_xess(xess_effect)) {
 			scale_type = SCALE_FSR2;
 		}
+		if (scale_type == SCALE_DLSS && !rb_data->ensure_dlss(dlss_effect)) {
+			scale_type = SCALE_FSR2;
+		}
 
 		if (scale_type == SCALE_FSR4) {
 			RD::get_singleton()->draw_command_begin_label("FSR4");
@@ -2634,6 +2654,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			const Vector2 jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
 			xess_effect->upscale(rb_data->get_xess_context(), rb, jitter);
+			RSG::utilities->capture_timestamp("upscale_end");
+
+			RD::get_singleton()->draw_command_end_label();
+		} else if (scale_type == SCALE_DLSS) {
+			RD::get_singleton()->draw_command_begin_label("DLSS");
+			RENDER_TIMESTAMP("DLSS");
+			RSG::utilities->capture_timestamp("upscale_begin");
+
+			RendererRD::DLSSEffect::Parameters params;
+			params.context = rb_data->get_dlss_context();
+			params.fsr4 = fsr4_effect;
+			params.render_buffers = rb;
+			params.projection = p_render_data->scene_data->cam_projection;
+			params.z_near = p_render_data->scene_data->z_near;
+			params.z_far = p_render_data->scene_data->z_far;
+			params.jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
+			params.delta_time = float(time_step);
+			dlss_effect->upscale(params);
 			RSG::utilities->capture_timestamp("upscale_end");
 
 			RD::get_singleton()->draw_command_end_label();
@@ -5484,6 +5522,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	fsr4_effect = memnew(RendererRD::FSR4Effect);
 	xess_effect = memnew(RendererRD::XeSSEffect);
+	dlss_effect = memnew(RendererRD::DLSSEffect);
 	frame_generation_effect = memnew(RendererRD::FrameGenerationEffect);
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	ss_effects = memnew(RendererRD::SSEffects);
@@ -5521,6 +5560,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (xess_effect) {
 		memdelete(xess_effect);
 		xess_effect = nullptr;
+	}
+
+	if (dlss_effect) {
+		memdelete(dlss_effect);
+		dlss_effect = nullptr;
 	}
 
 	if (motion_vectors_store) {

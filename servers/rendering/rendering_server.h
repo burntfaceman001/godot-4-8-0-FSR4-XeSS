@@ -71,6 +71,8 @@ class RenderingServer : public Object {
 	static inline char fsr4_version[64] = {};
 	static inline SafeFlag xess_available{ false };
 	static inline char xess_version[64] = {};
+	static inline SafeFlag dlss_available{ false };
+	static inline char dlss_status[256] = {};
 	static inline SafeFlag frame_generation_available{ false };
 	static inline SafeFlag frame_generation_wanted{ false };
 	static inline SafeFlag frame_generation_running{ false };
@@ -1057,7 +1059,11 @@ public:
 	static void set_xess_info(bool p_available, const String &p_version);
 	bool is_xess_available() const { return xess_available.is_set(); }
 	String get_xess_version() const;
-	// GPU milliseconds that FSR 2, FSR 4 or XeSS took in the last measured frame, 0 when neither ran.
+	// NVIDIA DLSS, the same way. The status says why it is not available.
+	static void set_dlss_info(bool p_available, const String &p_status);
+	bool is_dlss_available() const { return dlss_available.is_set(); }
+	String get_dlss_status() const;
+	// GPU milliseconds that FSR 2, FSR 4, XeSS or DLSS took in the last measured frame, 0 when neither ran.
 	static void set_upscaler_gpu_time(double p_msec) { upscaler_gpu_usec.set(uint32_t(MAX(p_msec, 0.0) * 1000.0)); }
 	double get_upscaler_gpu_time() const { return upscaler_gpu_usec.get() / 1000.0; }
 	void fsr4_reset_history() { fsr4_history_serial.increment(); }

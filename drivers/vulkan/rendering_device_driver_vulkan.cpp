@@ -35,6 +35,7 @@
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
+#include "drivers/vulkan/dlss_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -714,6 +715,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 
 	_load_xess();
+	for (const CharString &name : DLSSVulkan::find_device_extensions(context_driver->instance_get(), physical_device)) {
+		if (!requested_device_extensions.has(name)) {
+			_register_requested_device_extension(name, false);
+		}
+	}
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -2216,6 +2222,11 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 	pipeline_statistics.file_access->store_csv_line({ "name", "hash", "stage", "spec", "glslang", "re-spirv", "time" });
 	pipeline_statistics.file_access->flush();
 #endif
+
+	DLSSVulkan::start(
+			context_driver->instance_get(), physical_device, vk_device, context_driver->functions_get().GetDeviceProcAddr,
+			[this](const CharString &p_name) { return context_driver->is_instance_extension_enabled(p_name.get_data()); },
+			[this](const CharString &p_name) { return enabled_device_extension_names.has(p_name); });
 
 	return OK;
 }
@@ -7790,6 +7801,10 @@ RenderingDeviceDriver::XeSSInterop RenderingDeviceDriverVulkan::get_xess_interop
 	return interop;
 }
 
+RenderingDeviceDriver::DLSSInterop RenderingDeviceDriverVulkan::get_dlss_interop() const {
+	return DLSSVulkan::get_interop(vk_device);
+}
+
 uint64_t RenderingDeviceDriverVulkan::command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const {
 	return (uint64_t)((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer;
 }
@@ -8148,6 +8163,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	}
 
 	if (vk_device != VK_NULL_HANDLE) {
+		DLSSVulkan::stop(vk_device);
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}
 }

@@ -977,6 +977,13 @@ public:
 		String status;
 	};
 	virtual XeSSInterop get_xess_interop() const { return { .status = "needs the Vulkan driver" }; }
+
+	// NVIDIA's DLSS, started with the device. `functions` (DlssBridgeFunctions) is null when it can't run, `status` says why.
+	struct DLSSInterop {
+		const void *functions = nullptr;
+		String status;
+	};
+	virtual DLSSInterop get_dlss_interop() const { return { .status = "needs the Vulkan driver" }; }
 	virtual uint64_t command_buffer_get_native_handle(CommandBufferID p_cmd_buffer) const { return 0; }
 
 	// What frame generation needs to know about a frame. The images are native handles that shaders can read.
